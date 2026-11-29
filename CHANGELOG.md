@@ -1,5 +1,14 @@
 # 更新日志
 
+## 2.1.4-dev.13-forge-1.12.2
+
+Minecraft 1.12.2 / Forge 14.23.5.2860 / 需要 GregTech CE（GT Lite 与 GTQT 均可）
+
+### 修复
+
+- **在 GTQT 整合包启动即崩（`MissingModsException: requires [gtlitecore]`）**：`@Mod` 依赖与 `mcmod.info` 里的 `gtlitecore` 硬前置已移除。代码从未引用 GTLiteCore 的任何类，唯一相关处是电路命名空间的字符串判断，保留。GT Lite 侧行为不变。
+- 启动日志与模组描述去掉"GT Lite"字样。
+
 ## 2.1.4-dev.12-forge-1.12.2
 
 Minecraft 1.12.2 / Forge 14.23.5.2860 / 需要 GregTech CE 2.8.7-beta + GTLiteCore

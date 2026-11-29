@@ -70,7 +70,7 @@ public final class WirelessEuMachines {
             BROADCASTERS[tier] = machine;
             registry.register(2000 + index, id, machine);
         }
-        WirelessEuMod.LOGGER.info("Registered {} GT Lite wireless EU broadcasters", TIERS.length);
+        WirelessEuMod.LOGGER.info("Registered {} wireless EU broadcasters", TIERS.length);
     }
 
     public static WirelessEuBroadcasterMachine getMachine(World world, net.minecraft.util.math.BlockPos pos) {

@@ -32,10 +32,10 @@ import org.apache.logging.log4j.Logger;
 // Keep VERSION in sync with mod_version in gradle.properties: "${version}" only gets expanded in mcmod.info, the
 // annotation value is compiled as-is and FML reports it in the mod list and the client join handshake.
 @Mod(modid = WirelessEuMod.MOD_ID, name = "Wireless EU", version = WirelessEuMod.VERSION,
-        dependencies = "required-after:gregtech;required-after:gtlitecore;after:theoneprobe")
+        dependencies = "required-after:gregtech;after:theoneprobe")
 public final class WirelessEuMod {
     public static final String MOD_ID = "wireless_eu";
-    public static final String VERSION = "2.1.4-dev.12-forge-1.12.2";
+    public static final String VERSION = "2.1.4-dev.13-forge-1.12.2";
     public static boolean enableEnergyAmplification = true;
     public static boolean enableAutoConnect = true;
     public static final Logger LOGGER = LogManager.getLogger(MOD_ID);

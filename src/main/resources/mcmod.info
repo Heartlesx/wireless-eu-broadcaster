@@ -2,7 +2,7 @@
   {
     "modid": "wireless_eu",
     "name": "Wireless EU",
-    "description": "GT Lite wireless EU broadcasters for Minecraft 1.12.2.",
+    "description": "Wireless EU broadcasters for Minecraft 1.12.2.",
     "version": "${version}",
     "mcversion": "${mcversion}",
     "url": "",
@@ -12,8 +12,7 @@
     "logoFile": "",
     "screenshots": [],
     "dependencies": [
-      "gregtech",
-      "gtlitecore"
+      "gregtech"
     ]
   }
 ]
