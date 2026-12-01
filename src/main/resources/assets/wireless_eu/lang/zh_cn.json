@@ -72,6 +72,7 @@
   "tooltip.wireless_eu.binding_card_bound": "绑定：广播器 @ [%s, %s, %s]",
   "tooltip.wireless_eu.binding_card_dimension": "（维度：%s）",
   "tooltip.wireless_eu.binding_card_pending": "待连接：%s 个",
+  "tooltip.wireless_eu.stored_eu": "存储：%s EU",
   "chat.wireless_eu.binding_card_owner": "只有所有者可以使用能源绑定卡。",
   "chat.wireless_eu.binding_card_bound": "能源绑定卡已绑定广播器：",
   "chat.wireless_eu.binding_card_rebound": "能源绑定卡已改绑到广播器：",

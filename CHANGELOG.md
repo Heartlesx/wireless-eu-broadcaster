@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.1.5-dev.1-forge-1.20.1
+
+Breaking a broadcaster now keeps 90% of its stored EU in the dropped item and restores it when placed again.
+
+### Fixes
+
+- **Breaking a broadcaster wiped its EU buffer and connections.** GTCEu only writes machine data to the drop (and to creative pick-block clones) when the machine implements `IDropSaveMachine`; the broadcaster did not, so every drop was a pristine item. The broadcaster now implements the interface.
+- Breaking costs 10% of the stored EU (floor division, so 19 EU loses 1). Repeated break/place cycles compound: 20M -> 18M -> 16.2M. A machine with 0 EU writes no energy tag.
+- Only the EU travels with the item. Local connections, remote connections, the cross-dimension unlock and installed circuits still reset on break; circuits remain returned as items.
+- No drop (explosion, block replacement, other mods' removal) still loses everything.
+- Creative-mode pick-block clones stay empty on purpose (`savePickClone()` returns false): that path runs on the client, where the big-integer buffer is not synced, so the clone would always carry 0.
+- Broadcaster items show `Stored: <n> EU` on their tooltip.
+
 ## 2.1.4-forge-1.20.1
 
 Synchronises the 1.20.1 build with the 1.12.2 2.1.4-dev.12 feature line and targets the Sky of Grind pack.

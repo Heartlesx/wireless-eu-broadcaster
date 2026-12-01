@@ -8,6 +8,7 @@ import com.gregtechceu.gtceu.api.machine.IMachineBlockEntity;
 import com.gregtechceu.gtceu.api.machine.MetaMachine;
 import com.gregtechceu.gtceu.api.machine.TickableSubscription;
 import com.gregtechceu.gtceu.api.machine.TieredEnergyMachine;
+import com.gregtechceu.gtceu.api.machine.feature.IDropSaveMachine;
 import com.gregtechceu.gtceu.api.machine.feature.IInteractedMachine;
 import com.gregtechceu.gtceu.api.machine.feature.IMachineLife;
 import com.gregtechceu.gtceu.api.machine.feature.ITieredMachine;
@@ -71,7 +72,7 @@ import java.util.Locale;
 import java.util.Map;
 
 public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
-        implements IUIMachine, IInteractedMachine, IMachineLife {
+        implements IUIMachine, IInteractedMachine, IMachineLife, IDropSaveMachine {
     public static final int RANGE = 384;
     public static final int UPGRADE_CIRCUIT_COUNT = 32;
     private static final BigInteger INFINITE_SECONDS = BigInteger.valueOf(-2L);
@@ -212,6 +213,13 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
     }
 
     @Override
+    public boolean savePickClone() {
+        // Creative pick-block runs on the client, where the BigInteger buffer is not synced, so the clone would
+        // always carry 0 EU. Keep the clone clean instead of writing a wrong value.
+        return false;
+    }
+
+    @Override
     public void saveCustomPersistedData(CompoundTag tag, boolean forDrop) {
         super.saveCustomPersistedData(tag, forDrop);
         tag.putInt("RoundRobinIndex", roundRobinIndex);
@@ -223,6 +231,9 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
         tag.put("WirelessConnections", connectionTags);
 
         if (forDrop) {
+            // Only the stored EU (already reduced by the container) travels with the item; connections and the
+            // cross-dimension unlock stay behind.
+            tag.remove("WirelessConnections");
             tag.remove("CrossDimensionUnlocked");
             tag.remove("UpgradeCircuits");
             tag.remove("WirelessRemoteConnections");

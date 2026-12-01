@@ -62,12 +62,13 @@ gradle :Forge:build
 gradle :Forge:check
 ```
 
-- `build` 产出 `Forge/build/libs/Wireless-EU-Broadcaster-2.1.4-forge-1.20.1.jar`。
+- `build` 产出 `Forge/build/libs/Wireless-EU-Broadcaster-2.1.5-dev.1-forge-1.20.1.jar`。
 - `check` 会运行 `BroadcasterTextureSelfCheck`：70 张贴图的 SHA-256/尺寸/不透明度与 14 套模型的面映射。
 - 构建与自检不启动游戏，能源、连接、权限和存档仍需实机验证。
 
 ## 小提示
 
+- 拆下广播器会保留 90% 电量（损失当前存量的 10%，重复拆装会继续递减），重新放下自动恢复；物品 tooltip 显示存储电量。连接、跨维度解锁和升级电路不随物品保留。爆炸等无掉落物的破坏仍会全部丢失。
 - 跨维度目标只有在其区块已加载时才实际供电。
 - 创造模式物品栏里每级额外有一个"满电测试"广播器，方便测负载。
 - 客户端与服务端必须使用同一个版本；协议版本为 10。

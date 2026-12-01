@@ -72,6 +72,7 @@
   "tooltip.wireless_eu.binding_card_bound": "Bound: broadcaster @ [%s, %s, %s]",
   "tooltip.wireless_eu.binding_card_dimension": "(Dimension: %s)",
   "tooltip.wireless_eu.binding_card_pending": "Pending: %s",
+  "tooltip.wireless_eu.stored_eu": "Stored: %s EU",
   "chat.wireless_eu.binding_card_owner": "Only the owner can use the Energy Binding Card.",
   "chat.wireless_eu.binding_card_bound": "Energy Binding Card bound to broadcaster: ",
   "chat.wireless_eu.binding_card_rebound": "Energy Binding Card rebound to broadcaster: ",

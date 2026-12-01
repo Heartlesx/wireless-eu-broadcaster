@@ -77,6 +77,18 @@ final class AmplifyingLaserContainer extends NotifiableLaserContainer {
     @Override
     public void saveCustomPersistedData(CompoundTag tag, boolean forDrop) {
         super.saveCustomPersistedData(tag, forDrop);
+        if (forDrop) {
+            // Breaking the broadcaster costs 10% of the stored EU; the rest travels with the item.
+            if (stored.signum() <= 0) {
+                tag.remove("BigEnergyStored");
+                tag.remove("EnergyStored");
+                return;
+            }
+            BigInteger kept = stored.subtract(stored.divide(BigInteger.TEN));
+            tag.putString("BigEnergyStored", kept.toString());
+            tag.putLong("EnergyStored", kept.min(LONG_MAX).longValue());
+            return;
+        }
         tag.putString("BigEnergyStored", stored.toString());
         tag.putLong("EnergyStored", getEnergyStored());
     }
