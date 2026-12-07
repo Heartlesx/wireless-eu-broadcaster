@@ -1,8 +1,10 @@
 package com.wirelesseu;
 
 import com.gregtechceu.gtceu.api.machine.MetaMachine;
+import com.wirelesseu.client.WirelessEuClientConfig;
 import com.wirelesseu.config.WirelessEuConfig;
 import com.wirelesseu.event.AutoConnectHandler;
+import com.wirelesseu.hud.HudSessions;
 import com.wirelesseu.item.WirelessEuItems;
 import com.wirelesseu.machine.WirelessEuBroadcasterMachine;
 import com.wirelesseu.machine.WirelessEuMachines;
@@ -31,12 +33,14 @@ public final class WirelessEuMod {
     public WirelessEuMod() {
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
         ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, WirelessEuConfig.SPEC);
+        ModLoadingContext.get().registerConfig(ModConfig.Type.CLIENT, WirelessEuClientConfig.SPEC);
         WirelessEuItems.register(modBus);
         WirelessEuMachines.register(modBus);
         WirelessMenuRegistry.register(modBus);
         WirelessEuNetwork.register();
         MinecraftForge.EVENT_BUS.addListener(EventPriority.HIGHEST, WirelessEuMod::handleUpgradeInteraction);
         MinecraftForge.EVENT_BUS.register(AutoConnectHandler.class);
+        MinecraftForge.EVENT_BUS.register(HudSessions.class);
         modBus.addListener(WirelessEuMod::onConfigLoad);
     }
 

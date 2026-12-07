@@ -86,5 +86,14 @@
   "chat.wireless_eu.binding_queue_full": "The pending queue is full (%s); nothing was recorded.",
   "chat.wireless_eu.binding_queue_committed": "Broadcaster loaded; connected %s targets (dropped %s invalid).",
   "chat.wireless_eu.binding_queue_upgrade_pending": "The broadcaster is not ready yet; %s targets stay queued.",
-  "chat.wireless_eu.binding_stale": "Binding is stale: broadcaster [%s, %s, %s] is gone; the card was cleared."
+  "chat.wireless_eu.binding_stale": "Binding is stale: broadcaster [%s, %s, %s] is gone; the card was cleared.",
+  "gui.wireless_eu.hud_title": "Wireless Grid",
+  "gui.wireless_eu.hud_window": "last %s min",
+  "gui.wireless_eu.hud_in": "IN",
+  "gui.wireless_eu.hud_out": "OUT",
+  "gui.wireless_eu.hud_avg": "avg",
+  "gui.wireless_eu.hud_total": "Total",
+  "gui.wireless_eu.hud_offline": "Target offline / chunk unloaded",
+  "chat.wireless_eu.hud_not_bound": "Sneak-right-click a broadcaster to bind an Energy Binding Card first.",
+  "chat.wireless_eu.hud_offline": "The broadcaster is offline."
 }

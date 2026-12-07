@@ -86,5 +86,14 @@
   "chat.wireless_eu.binding_queue_full": "待连接队列已满（%s），本次未记录。",
   "chat.wireless_eu.binding_queue_committed": "广播器已加载，补连 %s 个目标（丢弃 %s 个失效）。",
   "chat.wireless_eu.binding_queue_upgrade_pending": "广播器尚未就绪（升级未完成或存在同级冲突），%s 个目标继续挂起。",
-  "chat.wireless_eu.binding_stale": "绑定已失效：广播器 [%s, %s, %s] 不存在，已清除绑定。"
+  "chat.wireless_eu.binding_stale": "绑定已失效：广播器 [%s, %s, %s] 不存在，已清除绑定。",
+  "gui.wireless_eu.hud_title": "无线电网",
+  "gui.wireless_eu.hud_window": "过去 %s 分钟",
+  "gui.wireless_eu.hud_in": "IN",
+  "gui.wireless_eu.hud_out": "OUT",
+  "gui.wireless_eu.hud_avg": "均",
+  "gui.wireless_eu.hud_total": "总计",
+  "gui.wireless_eu.hud_offline": "目标离线 / 区块未加载",
+  "chat.wireless_eu.hud_not_bound": "请先潜行右键广播器绑定能源绑定卡。",
+  "chat.wireless_eu.hud_offline": "广播器不在线。"
 }

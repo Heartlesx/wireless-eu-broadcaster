@@ -2,8 +2,12 @@ package com.wirelesseu.command;
 
 import com.gregtechceu.gtceu.api.machine.MetaMachine;
 import com.wirelesseu.WirelessEuMod;
+import com.wirelesseu.hud.HudSessions;
+import com.wirelesseu.item.EnergyBindingCardItem;
 import com.wirelesseu.machine.WirelessEuBroadcasterMachine;
+import com.wirelesseu.network.WirelessEuNetwork;
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.commands.CommandSourceStack;
@@ -17,6 +21,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -46,6 +51,8 @@ public final class WirelessEuCommands {
     public static void registerCommands(RegisterCommandsEvent event) {
         CommandDispatcher<CommandSourceStack> dispatcher = event.getDispatcher();
         dispatcher.register(Commands.literal("wireless_eu")
+                .then(hudCommand("ui"))
+                .then(hudCommand("UI"))
                 .then(Commands.literal("goto_broadcaster")
                         .then(Commands.argument("position", BlockPosArgument.blockPos())
                                 .executes(WirelessEuCommands::teleportToBroadcaster)))
@@ -92,8 +99,55 @@ public final class WirelessEuCommands {
                 + position.getZ();
     }
 
-    private static int teleportToBroadcaster(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+    private static LiteralArgumentBuilder<CommandSourceStack> hudCommand(String name) {
+        return Commands.literal(name)
+                .then(Commands.literal("open").executes(WirelessEuCommands::openHud))
+                .then(Commands.literal("close").executes(WirelessEuCommands::closeHud));
+    }
+
+    private static int openHud(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
         ServerPlayer player = context.getSource().getPlayerOrException();
+        ItemStack card = findFirstBoundCard(player);
+        EnergyBindingCardItem.Binding binding = card == null ? null : EnergyBindingCardItem.getBinding(card);
+        if (binding == null) {
+            context.getSource().sendFailure(Component.translatable("chat.wireless_eu.hud_not_bound"));
+            return 0;
+        }
+        ServerLevel level = EnergyBindingCardItem.getBoundLevel(player, binding);
+        if (level == null || !level.hasChunkAt(binding.pos())) {
+            context.getSource().sendFailure(Component.translatable("chat.wireless_eu.hud_offline"));
+            return 0;
+        }
+        MetaMachine machine = MetaMachine.getMachine(level, binding.pos());
+        if (!(machine instanceof WirelessEuBroadcasterMachine broadcaster)) {
+            context.getSource().sendFailure(Component.translatable("chat.wireless_eu.hud_offline"));
+            return 0;
+        }
+        HudSessions.open(player, broadcaster);
+        WirelessEuNetwork.sendHudSnapshot(player, broadcaster);
+        return 1;
+    }
+
+    private static int closeHud(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+        HudSessions.close(context.getSource().getPlayerOrException());
+        return 1;
+    }
+
+    private static ItemStack findFirstBoundCard(ServerPlayer player) {
+        for (ItemStack stack : player.getInventory().items) {
+            if (stack.getItem() instanceof EnergyBindingCardItem && EnergyBindingCardItem.getBinding(stack) != null) {
+                return stack;
+            }
+        }
+        for (ItemStack stack : player.getInventory().offhand) {
+            if (stack.getItem() instanceof EnergyBindingCardItem && EnergyBindingCardItem.getBinding(stack) != null) {
+                return stack;
+            }
+        }
+        return null;
+    }
+
+    private static int teleportToBroadcaster(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {        ServerPlayer player = context.getSource().getPlayerOrException();
         BlockPos position = BlockPosArgument.getLoadedBlockPos(context, "position");
         ResourceLocation dimension = player.serverLevel().dimension().location();
         if (!hasTicket(player, dimension, position)) {

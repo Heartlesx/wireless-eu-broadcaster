@@ -26,7 +26,7 @@ import java.util.function.Supplier;
 public final class WirelessEuNetwork {
     public record HigherBroadcasterInfo(BlockPos pos, int tier, long distanceSquared) {}
     public record TargetReference(ResourceLocation dimension, BlockPos pos) {}
-    private static final String PROTOCOL_VERSION = "10";
+    private static final String PROTOCOL_VERSION = "11";
     private static final int MAX_TARGETS = 4096;
     private static final int MAX_HIGHER_BROADCASTERS = 64;
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
@@ -46,6 +46,8 @@ public final class WirelessEuNetwork {
                 StatePacket::handle);
         CHANNEL.registerMessage(nextPacketId++, ConnectionRejectedPacket.class, ConnectionRejectedPacket::encode,
                 ConnectionRejectedPacket::decode, ConnectionRejectedPacket::handle);
+        CHANNEL.registerMessage(nextPacketId++, HudPacket.class, HudPacket::encode, HudPacket::decode,
+                HudPacket::handle);
     }
 
     public static void sendAction(BlockPos pos, ServerAction action,
@@ -74,6 +76,37 @@ public final class WirelessEuNetwork {
 
     public static void sendConnectionRejected(ServerPlayer player, BlockPos pos, ConnectionRejection rejection) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new ConnectionRejectedPacket(pos, rejection));
+    }
+
+    public static void sendHudSnapshot(ServerPlayer player, WirelessEuBroadcasterMachine broadcaster) {
+        int count = broadcaster.getHudSampleCount();
+        long[] ticks = new long[count];
+        double[] inputs = new double[count];
+        double[] outputs = new double[count];
+        for (int index = 0; index < count; index++) {
+            ticks[index] = broadcaster.getHudSampleTick(index);
+            inputs[index] = broadcaster.getHudSampleInput(index);
+            outputs[index] = broadcaster.getHudSampleOutput(index);
+        }
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                new HudPacket(broadcaster.getLevel().dimension().location(), broadcaster.getPos(),
+                        HudPacket.SNAPSHOT, ticks, inputs, outputs,
+                        broadcaster.getStoredEu().toString(), broadcaster.getCapacityEu().toString()));
+    }
+
+    public static void sendHudUpdate(ServerPlayer player, WirelessEuBroadcasterMachine broadcaster, long tick,
+                                     double inputEuPerTick, double outputEuPerTick) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                new HudPacket(broadcaster.getLevel().dimension().location(), broadcaster.getPos(),
+                        HudPacket.UPDATE, new long[]{tick}, new double[]{inputEuPerTick},
+                        new double[]{outputEuPerTick}, broadcaster.getStoredEu().toString(),
+                        broadcaster.getCapacityEu().toString()));
+    }
+
+    public static void sendHudClose(ServerPlayer player, BlockPos pos) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> player),
+                new HudPacket(player.serverLevel().dimension().location(), pos, HudPacket.CLOSE,
+                        new long[0], new double[0], new double[0], "0", "0"));
     }
 
     public enum ServerAction {

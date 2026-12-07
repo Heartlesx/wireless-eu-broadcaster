@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.1.6-dev.1-forge-1.20.1
+
+Adds a draggable in-game power chart for the broadcaster bound to the player's Energy Binding Card.
+
+### New features
+
+- **Power HUD**: `/wireless_eu ui open|close` (the `UI` spelling is registered too) opens a 200x110 panel that plots amplified input and actual output in EU/t over the last 1-5 minutes, plus current stored/capacity. The target is the first bound Energy Binding Card in the inventory (main inventory, then offhand).
+- The server samples one point per second for every loaded broadcaster, always, so opening the panel immediately shows the full window. History is capped at five minutes (300 points).
+- Panel numbers show the instantaneous rate with the window average in parentheses; all rates use the same compact suffixes as the machine GUI (`68.9Ud/t`).
+- The panel can be dragged while the chat screen is open (`T`), since the in-world mouse is grabbed; the position is stored in the new client config `config/wireless_eu-client.toml` and clamped to the screen. Other screens hide the panel, and its open state is not persisted across sessions.
+- If the broadcaster chunk unloads, the curve breaks instead of dropping to zero and the panel shows "target offline" until packets resume.
+
+### Compatibility
+
+- Network protocol raised to 11. Client and server must both run 2.1.6-dev.1 or newer on the same world.
+- New client config file; no server config changes.
+
 ## 2.1.5-dev.1-forge-1.20.1
 
 Breaking a broadcaster now keeps 90% of its stored EU in the dropped item and restores it when placed again.

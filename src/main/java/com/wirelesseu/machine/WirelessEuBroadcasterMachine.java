@@ -23,6 +23,7 @@ import com.gregtechceu.gtceu.common.pipelike.cable.LevelEnergyNet;
 import com.lowdragmc.lowdraglib.gui.modular.ModularUI;
 import com.wirelesseu.WirelessEuMod;
 import com.wirelesseu.command.WirelessEuCommands;
+import com.wirelesseu.hud.HudSessions;
 import com.wirelesseu.item.EnergyBindingCardItem;
 import com.wirelesseu.menu.WirelessBroadcasterMenu;
 import com.wirelesseu.network.WirelessEuNetwork;
@@ -66,10 +67,13 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
         implements IUIMachine, IInteractedMachine, IMachineLife, IDropSaveMachine {
@@ -95,6 +99,14 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
     private long inputFirewallSampleTick = Long.MIN_VALUE;
     private final EnumMap<Direction, Boolean> inputFirewallCache = new EnumMap<>(Direction.class);
     private boolean crossDimensionUnlocked;
+    static final int HUD_HISTORY_SECONDS = 300;
+    private final long[] hudSampleTicks = new long[HUD_HISTORY_SECONDS];
+    private final double[] hudInputEuPerTick = new double[HUD_HISTORY_SECONDS];
+    private final double[] hudOutputEuPerTick = new double[HUD_HISTORY_SECONDS];
+    private int hudSampleHead;
+    private int hudSampleCount;
+    private BigInteger pendingOutput = BigInteger.ZERO;
+    private final Set<UUID> hudViewers = new HashSet<>();
 
     public WirelessEuBroadcasterMachine(IMachineBlockEntity holder, int tier) {
         super(holder, tier);
@@ -114,6 +126,7 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
         super.onLoad();
         if (!isRemote() && broadcasterSubscription == null) {
             broadcasterSubscription = subscribeServerTick(this::tickBroadcaster);
+            HudSessions.restore(this);
         }
     }
 
@@ -553,6 +566,59 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
         pendingAmplifiedInput = pendingAmplifiedInput.add(acceptedEnergy);
     }
 
+    /** Rolls one HUD history sample and pushes it to the players currently watching this broadcaster. */
+    private void pushHudSample(long tick) {
+        double inputEuPerTick = inputPerSecond.doubleValue() / 20.0D;
+        double outputEuPerTick = pendingOutput.doubleValue() / 20.0D;
+        pendingOutput = BigInteger.ZERO;
+        hudSampleTicks[hudSampleHead] = tick;
+        hudInputEuPerTick[hudSampleHead] = inputEuPerTick;
+        hudOutputEuPerTick[hudSampleHead] = outputEuPerTick;
+        hudSampleHead = (hudSampleHead + 1) % HUD_HISTORY_SECONDS;
+        if (hudSampleCount < HUD_HISTORY_SECONDS) {
+            hudSampleCount++;
+        }
+        if (hudViewers.isEmpty() || !(getLevel() instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        for (UUID viewer : List.copyOf(hudViewers)) {
+            ServerPlayer player = serverLevel.getServer().getPlayerList().getPlayer(viewer);
+            if (player == null) {
+                hudViewers.remove(viewer);
+            } else {
+                WirelessEuNetwork.sendHudUpdate(player, this, tick, inputEuPerTick, outputEuPerTick);
+            }
+        }
+    }
+
+    public void addHudViewer(ServerPlayer player) {
+        hudViewers.add(player.getUUID());
+    }
+
+    public void removeHudViewer(ServerPlayer player) {
+        hudViewers.remove(player.getUUID());
+    }
+
+    public int getHudSampleCount() {
+        return hudSampleCount;
+    }
+
+    public long getHudSampleTick(int orderedIndex) {
+        return hudSampleTicks[hudIndex(orderedIndex)];
+    }
+
+    public double getHudSampleInput(int orderedIndex) {
+        return hudInputEuPerTick[hudIndex(orderedIndex)];
+    }
+
+    public double getHudSampleOutput(int orderedIndex) {
+        return hudOutputEuPerTick[hudIndex(orderedIndex)];
+    }
+
+    private int hudIndex(int orderedIndex) {
+        return Math.floorMod(hudSampleHead - hudSampleCount + orderedIndex, HUD_HISTORY_SECONDS);
+    }
+
     public boolean handleBindingCardUse(ServerPlayer player, ItemStack card) {
         if (!isOwner(player)) {
             player.sendSystemMessage(Component.translatable("chat.wireless_eu.binding_card_owner"));
@@ -732,6 +798,7 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
                     .divide(BigInteger.valueOf(elapsedTicks));
             pendingAmplifiedInput = BigInteger.ZERO;
             lastInputSampleTick = tick;
+            pushHudSample(tick);
             BigInteger storedEnergy = getStoredEu();
             bufferIncreasing = storedEnergy.compareTo(lastEnergySample) > 0;
             lastEnergySample = storedEnergy;
@@ -789,6 +856,7 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
                 BigInteger transferredEu = BigInteger.valueOf(acceptedAmperage)
                         .multiply(BigInteger.valueOf(targetVoltage));
                 container.changeEnergy(transferredEu.negate());
+                pendingOutput = pendingOutput.add(transferredEu);
                 remainingEu = remainingEu.subtract(transferredEu);
             }
         }
