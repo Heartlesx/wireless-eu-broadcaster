@@ -1,5 +1,29 @@
 # Changelog
 
+## 2.1.6-dev.3-forge-1.20.1
+
+Fixes the panel jumping to a different position after restarting the game.
+
+### Fixes
+
+- The saved panel position is no longer overwritten when the window is still small. Clamping now only decides where the panel is drawn for that frame, so it returns to the configured position once the window reaches its final size. Previously a position saved on a large window was permanently shrunk to fit the 800x600 startup window, because the clamped value was written back into the live position.
+
+## 2.1.6-dev.2-forge-1.20.1
+
+The power HUD now remembers being open, per save.
+
+### Changes
+
+- `/wireless_eu ui open` writes an intent for the current save to `world/data/wireless_eu_hud.dat`, so re-entering the world restores the panel automatically. Only `/wireless_eu ui close` clears it.
+- The restore re-reads the first bound Energy Binding Card, exactly like the open command, so re-binding the card to another broadcaster moves the panel with it.
+- Restoration is silent: nothing is printed to chat. A failed attempt (card missing, broadcaster chunk unloaded) keeps the intent; the server retries once per second for the first 60 seconds, and again whenever the broadcaster's chunk loads later.
+- Panel position is still a client-side setting shared by every world; only the open/close intent is stored per save.
+
+### Compatibility
+
+- Network protocol stays at 11 and no new packets were added; client code is unchanged.
+- Existing worlds need no migration: a save without `wireless_eu_hud.dat` simply starts with the panel closed.
+
 ## 2.1.6-dev.1-forge-1.20.1
 
 Adds a draggable in-game power chart for the broadcaster bound to the player's Energy Binding Card.

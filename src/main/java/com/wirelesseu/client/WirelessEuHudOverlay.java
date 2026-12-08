@@ -45,6 +45,7 @@ public final class WirelessEuHudOverlay implements IGuiOverlay {
 
     private static int panelX = -1;
     private static int panelY = -1;
+    private static boolean positionLoaded;
     private static boolean dragging;
     private static int dragOffsetX;
     private static int dragOffsetY;
@@ -94,12 +95,12 @@ public final class WirelessEuHudOverlay implements IGuiOverlay {
     }
 
     private static void draw(GuiGraphics graphics, Minecraft minecraft, int screenWidth, int screenHeight) {
-        ensurePosition(screenWidth, screenHeight);
+        loadPosition();
         if (dragging) {
             panelX = clamp((int) cursorGuiX(minecraft) - dragOffsetX, screenWidth - PANEL_WIDTH);
             panelY = clamp((int) cursorGuiY(minecraft) - dragOffsetY, screenHeight - PANEL_HEIGHT);
         }
-        drawPanel(graphics, minecraft.font);
+        drawPanel(graphics, minecraft.font, panelXAt(screenWidth), panelYAt(screenHeight));
     }
 
     /** MouseHandler reports physical pixels; the panel works in GUI-scaled units. */
@@ -113,9 +114,7 @@ public final class WirelessEuHudOverlay implements IGuiOverlay {
         return minecraft.mouseHandler.ypos() * (double) window.getGuiScaledHeight() / (double) window.getScreenHeight();
     }
 
-    private static void drawPanel(GuiGraphics graphics, Font font) {
-        int x = panelX;
-        int y = panelY;
+    private static void drawPanel(GuiGraphics graphics, Font font, int x, int y) {
         graphics.fill(x, y, x + PANEL_WIDTH, y + PANEL_HEIGHT, COLOR_PANEL);
         frame(graphics, x, y, x + PANEL_WIDTH, y + PANEL_HEIGHT, COLOR_BORDER);
 
@@ -275,15 +274,24 @@ public final class WirelessEuHudOverlay implements IGuiOverlay {
         return Math.ceil(value / step) * step;
     }
 
-    private static void ensurePosition(int screenWidth, int screenHeight) {
-        if (panelX < 0 && panelY < 0) {
-            int configuredX = WirelessEuClientConfig.hudX();
-            int configuredY = WirelessEuClientConfig.hudY();
-            panelX = configuredX < 0 ? screenWidth - PANEL_WIDTH - 10 : configuredX;
-            panelY = configuredY < 0 ? (int) (screenHeight * 0.45F) : configuredY;
+    private static void loadPosition() {
+        if (positionLoaded) {
+            return;
         }
-        panelX = clamp(panelX, screenWidth - PANEL_WIDTH);
-        panelY = clamp(panelY, screenHeight - PANEL_HEIGHT);
+        panelX = WirelessEuClientConfig.hudX();
+        panelY = WirelessEuClientConfig.hudY();
+        positionLoaded = true;
+    }
+
+    /** The saved position stays authoritative; a transiently small window only changes where it is drawn. */
+    private static int panelXAt(int screenWidth) {
+        int configured = panelX < 0 ? screenWidth - PANEL_WIDTH - 10 : panelX;
+        return clamp(configured, screenWidth - PANEL_WIDTH);
+    }
+
+    private static int panelYAt(int screenHeight) {
+        int configured = panelY < 0 ? (int) (screenHeight * 0.45F) : panelY;
+        return clamp(configured, screenHeight - PANEL_HEIGHT);
     }
 
     private static int clamp(int value, int max) {
@@ -291,16 +299,19 @@ public final class WirelessEuHudOverlay implements IGuiOverlay {
     }
 
     static boolean beginDrag(double mouseX, double mouseY) {
-        if (!HudState.isOpen() || panelX < 0 || panelY < 0) {
+        if (!HudState.isOpen()) {
             return false;
         }
-        if (mouseX < panelX || mouseX > panelX + PANEL_WIDTH
-                || mouseY < panelY || mouseY > panelY + PANEL_HEIGHT) {
+        Window window = Minecraft.getInstance().getWindow();
+        int x = panelXAt(window.getGuiScaledWidth());
+        int y = panelYAt(window.getGuiScaledHeight());
+        if (mouseX < x || mouseX > x + PANEL_WIDTH
+                || mouseY < y || mouseY > y + PANEL_HEIGHT) {
             return false;
         }
         dragging = true;
-        dragOffsetX = (int) mouseX - panelX;
-        dragOffsetY = (int) mouseY - panelY;
+        dragOffsetX = (int) mouseX - x;
+        dragOffsetY = (int) mouseY - y;
         return true;
     }
 

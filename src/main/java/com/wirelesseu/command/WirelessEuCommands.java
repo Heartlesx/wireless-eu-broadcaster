@@ -3,9 +3,7 @@ package com.wirelesseu.command;
 import com.gregtechceu.gtceu.api.machine.MetaMachine;
 import com.wirelesseu.WirelessEuMod;
 import com.wirelesseu.hud.HudSessions;
-import com.wirelesseu.item.EnergyBindingCardItem;
 import com.wirelesseu.machine.WirelessEuBroadcasterMachine;
-import com.wirelesseu.network.WirelessEuNetwork;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
@@ -21,7 +19,6 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -106,45 +103,21 @@ public final class WirelessEuCommands {
     }
 
     private static int openHud(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
-        ServerPlayer player = context.getSource().getPlayerOrException();
-        ItemStack card = findFirstBoundCard(player);
-        EnergyBindingCardItem.Binding binding = card == null ? null : EnergyBindingCardItem.getBinding(card);
-        if (binding == null) {
+        HudSessions.OpenResult result = HudSessions.openFor(context.getSource().getPlayerOrException());
+        if (result == HudSessions.OpenResult.NOT_BOUND) {
             context.getSource().sendFailure(Component.translatable("chat.wireless_eu.hud_not_bound"));
             return 0;
         }
-        ServerLevel level = EnergyBindingCardItem.getBoundLevel(player, binding);
-        if (level == null || !level.hasChunkAt(binding.pos())) {
+        if (result == HudSessions.OpenResult.OFFLINE) {
             context.getSource().sendFailure(Component.translatable("chat.wireless_eu.hud_offline"));
             return 0;
         }
-        MetaMachine machine = MetaMachine.getMachine(level, binding.pos());
-        if (!(machine instanceof WirelessEuBroadcasterMachine broadcaster)) {
-            context.getSource().sendFailure(Component.translatable("chat.wireless_eu.hud_offline"));
-            return 0;
-        }
-        HudSessions.open(player, broadcaster);
-        WirelessEuNetwork.sendHudSnapshot(player, broadcaster);
         return 1;
     }
 
     private static int closeHud(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
         HudSessions.close(context.getSource().getPlayerOrException());
         return 1;
-    }
-
-    private static ItemStack findFirstBoundCard(ServerPlayer player) {
-        for (ItemStack stack : player.getInventory().items) {
-            if (stack.getItem() instanceof EnergyBindingCardItem && EnergyBindingCardItem.getBinding(stack) != null) {
-                return stack;
-            }
-        }
-        for (ItemStack stack : player.getInventory().offhand) {
-            if (stack.getItem() instanceof EnergyBindingCardItem && EnergyBindingCardItem.getBinding(stack) != null) {
-                return stack;
-            }
-        }
-        return null;
     }
 
     private static int teleportToBroadcaster(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {        ServerPlayer player = context.getSource().getPlayerOrException();

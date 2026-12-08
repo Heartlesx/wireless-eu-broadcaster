@@ -1,6 +1,7 @@
 package com.wirelesseu.hud;
 
 import com.gregtechceu.gtceu.api.machine.MetaMachine;
+import com.wirelesseu.item.EnergyBindingCardItem;
 import com.wirelesseu.machine.WirelessEuBroadcasterMachine;
 import com.wirelesseu.network.WirelessEuNetwork;
 import net.minecraft.core.BlockPos;
@@ -9,6 +10,8 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.ItemStack;
+import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 
@@ -16,11 +19,46 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
-/** Server-side registry of which broadcaster each player is currently watching, so close/logout can unsubscribe. */
+/**
+ * Server-side registry of which broadcaster each player is currently watching, so close/logout can unsubscribe.
+ * The player's intent to keep the HUD open is persisted separately in {@link HudPreferences}, so it survives
+ * leaving and re-entering the world.
+ */
 public final class HudSessions {
+    private static final int RETRY_INTERVAL_TICKS = 20;
+    private static final int RETRY_WINDOW_TICKS = 20 * 60;
+
     private static final Map<UUID, Session> SESSIONS = new HashMap<>();
+    /** Players whose persisted HUD intent has not been restored yet, mapped to the game time we give up at. */
+    private static final Map<UUID, Long> PENDING = new HashMap<>();
 
     private HudSessions() {
+    }
+
+    public enum OpenResult {
+        OK,
+        NOT_BOUND,
+        OFFLINE
+    }
+
+    /** Resolves the broadcaster from the player's only bound card and subscribes, exactly like the open command. */
+    public static OpenResult openFor(ServerPlayer player) {
+        ItemStack card = findFirstBoundCard(player);
+        EnergyBindingCardItem.Binding binding = card == null ? null : EnergyBindingCardItem.getBinding(card);
+        if (binding == null) {
+            return OpenResult.NOT_BOUND;
+        }
+        ServerLevel level = EnergyBindingCardItem.getBoundLevel(player, binding);
+        if (level == null || !level.hasChunkAt(binding.pos())) {
+            return OpenResult.OFFLINE;
+        }
+        MetaMachine machine = MetaMachine.getMachine(level, binding.pos());
+        if (!(machine instanceof WirelessEuBroadcasterMachine broadcaster)) {
+            return OpenResult.OFFLINE;
+        }
+        open(player, broadcaster);
+        WirelessEuNetwork.sendHudSnapshot(player, broadcaster);
+        return OpenResult.OK;
     }
 
     public static void open(ServerPlayer player, WirelessEuBroadcasterMachine machine) {
@@ -33,9 +71,13 @@ public final class HudSessions {
             }
         }
         machine.addHudViewer(player);
+        HudPreferences.get(player).setEnabled(player.getUUID(), true);
+        PENDING.remove(player.getUUID());
     }
 
     public static void close(ServerPlayer player) {
+        HudPreferences.get(player).setEnabled(player.getUUID(), false);
+        PENDING.remove(player.getUUID());
         Session session = SESSIONS.remove(player.getUUID());
         if (session != null) {
             WirelessEuBroadcasterMachine machine = resolve(player, session);
@@ -63,6 +105,48 @@ public final class HudSessions {
                 machine.addHudViewer(player);
             }
         }
+        for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
+            if (SESSIONS.containsKey(player.getUUID())) {
+                continue;
+            }
+            if (HudPreferences.get(player).isEnabled(player.getUUID())) {
+                openFor(player);
+            }
+        }
+    }
+
+    @SubscribeEvent
+    public static void onLoggedIn(PlayerEvent.PlayerLoggedInEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer player)) {
+            return;
+        }
+        if (!HudPreferences.get(player).isEnabled(player.getUUID())) {
+            return;
+        }
+        if (openFor(player) != OpenResult.OK) {
+            PENDING.put(player.getUUID(), player.level().getGameTime() + RETRY_WINDOW_TICKS);
+        }
+    }
+
+    /** Retries the restore while the target chunk is still loading, then gives up but keeps the intent. */
+    @SubscribeEvent
+    public static void onPlayerTick(TickEvent.PlayerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || PENDING.isEmpty()
+                || event.player.tickCount % RETRY_INTERVAL_TICKS != 0
+                || !(event.player instanceof ServerPlayer player)) {
+            return;
+        }
+        Long deadline = PENDING.get(player.getUUID());
+        if (deadline == null) {
+            return;
+        }
+        if (player.level().getGameTime() > deadline) {
+            PENDING.remove(player.getUUID());
+            return;
+        }
+        if (openFor(player) == OpenResult.OK) {
+            PENDING.remove(player.getUUID());
+        }
     }
 
     @SubscribeEvent
@@ -70,6 +154,7 @@ public final class HudSessions {
         if (!(event.getEntity() instanceof ServerPlayer player)) {
             return;
         }
+        PENDING.remove(player.getUUID());
         Session session = SESSIONS.remove(player.getUUID());
         if (session != null) {
             WirelessEuBroadcasterMachine machine = resolve(player, session);
@@ -77,6 +162,20 @@ public final class HudSessions {
                 machine.removeHudViewer(player);
             }
         }
+    }
+
+    private static ItemStack findFirstBoundCard(ServerPlayer player) {
+        for (ItemStack stack : player.getInventory().items) {
+            if (stack.getItem() instanceof EnergyBindingCardItem && EnergyBindingCardItem.getBinding(stack) != null) {
+                return stack;
+            }
+        }
+        for (ItemStack stack : player.getInventory().offhand) {
+            if (stack.getItem() instanceof EnergyBindingCardItem && EnergyBindingCardItem.getBinding(stack) != null) {
+                return stack;
+            }
+        }
+        return null;
     }
 
     private static WirelessEuBroadcasterMachine resolve(ServerPlayer player, Session session) {
