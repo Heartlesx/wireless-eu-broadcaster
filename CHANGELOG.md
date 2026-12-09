@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.1.6-dev.4-forge-1.20.1
+
+The power HUD now stops when its Energy Binding Card is unbound, matching the 1.12.2 behaviour.
+
+### Changes
+
+- Unbinding the Energy Binding Card now unsubscribes the panel from that broadcaster instead of streaming stale samples forever. The panel itself stays open and turns "target offline" after 2.5 seconds without data, and the saved open intent is kept, so a later `ui open` restores it.
+- Rebinding the same broadcaster prints a reminder that the panel is still paused there; rebinding a different one warns that the panel is still attached to the previous broadcaster. Both point at `/wireless_eu ui open`.
+
+### Compatibility
+
+- Network protocol stays at 11 and no new packets were added; only two new chat messages are introduced.
+
 ## 2.1.6-dev.3-forge-1.20.1
 
 Fixes the panel jumping to a different position after restarting the game.

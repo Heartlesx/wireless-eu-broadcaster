@@ -642,6 +642,11 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
                         ? "chat.wireless_eu.binding_card_rebound" : "chat.wireless_eu.binding_card_bound")
                 .append(locationText(WirelessEuCommands.teleportCommand(getPos()),
                         "chat.wireless_eu.broadcaster_location_hover", getPos())));
+        if (HudSessions.isDetachedAt(player, dimension, getPos())) {
+            player.sendSystemMessage(Component.translatable("chat.wireless_eu.hud_rebind_same"));
+        } else if (HudSessions.isAttachedElsewhere(player, dimension, getPos())) {
+            player.sendSystemMessage(Component.translatable("chat.wireless_eu.hud_rebind_hint"));
+        }
         return true;
     }
 

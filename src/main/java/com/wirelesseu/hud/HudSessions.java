@@ -6,10 +6,12 @@ import com.wirelesseu.machine.WirelessEuBroadcasterMachine;
 import com.wirelesseu.network.WirelessEuNetwork;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
@@ -31,6 +33,11 @@ public final class HudSessions {
     private static final Map<UUID, Session> SESSIONS = new HashMap<>();
     /** Players whose persisted HUD intent has not been restored yet, mapped to the game time we give up at. */
     private static final Map<UUID, Long> PENDING = new HashMap<>();
+    /**
+     * Where a player unbound a card while the panel was watching that broadcaster. The panel stays paused there
+     * until a new {@code ui open}, so rebinding the same machine can remind the player instead of staying silent.
+     */
+    private static final Map<UUID, Session> DETACHED = new HashMap<>();
 
     private HudSessions() {
     }
@@ -73,11 +80,13 @@ public final class HudSessions {
         machine.addHudViewer(player);
         HudPreferences.get(player).setEnabled(player.getUUID(), true);
         PENDING.remove(player.getUUID());
+        DETACHED.remove(player.getUUID());
     }
 
     public static void close(ServerPlayer player) {
         HudPreferences.get(player).setEnabled(player.getUUID(), false);
         PENDING.remove(player.getUUID());
+        DETACHED.remove(player.getUUID());
         Session session = SESSIONS.remove(player.getUUID());
         if (session != null) {
             WirelessEuBroadcasterMachine machine = resolve(player, session);
@@ -86,6 +95,53 @@ public final class HudSessions {
             }
         }
         WirelessEuNetwork.sendHudClose(player, session == null ? player.blockPosition() : session.pos());
+    }
+
+    /**
+     * Called when a player unbinds a card. If the panel is currently watching the broadcaster that card pointed at,
+     * the stream stops but the panel and the saved intent stay: the client turns "offline" after 2.5 seconds without
+     * samples, and a later {@code ui open} with another card restores it. Rebinding the same broadcaster also needs
+     * a fresh {@code ui open}, matching the "panel is locked to one machine" rule.
+     */
+    public static void detachOnUnbind(Player player, EnergyBindingCardItem.Binding binding) {
+        if (!(player instanceof ServerPlayer serverPlayer) || binding == null) {
+            return;
+        }
+        Session session = SESSIONS.get(serverPlayer.getUUID());
+        if (session == null || !session.dimension().equals(binding.dimension())
+                || !session.pos().equals(binding.pos())) {
+            return;
+        }
+        SESSIONS.remove(serverPlayer.getUUID());
+        DETACHED.put(serverPlayer.getUUID(), session);
+        WirelessEuBroadcasterMachine machine = resolve(serverPlayer, session);
+        if (machine != null) {
+            machine.removeHudViewer(serverPlayer);
+        }
+        serverPlayer.sendSystemMessage(Component.translatable("chat.wireless_eu.hud_detached_on_unbind"));
+    }
+
+    /** True when this player's panel is open on some machine other than the one being described. */
+    public static boolean isWatchingOther(ServerPlayer player, ResourceLocation dimension, BlockPos pos) {
+        Session session = SESSIONS.get(player.getUUID());
+        return session != null && (!session.dimension().equals(dimension) || !session.pos().equals(pos));
+    }
+
+    /** True when this player unbound a card while watching exactly this broadcaster, so the panel is paused here. */
+    public static boolean isDetachedAt(ServerPlayer player, ResourceLocation dimension, BlockPos pos) {
+        Session session = DETACHED.get(player.getUUID());
+        return session != null && session.dimension().equals(dimension) && session.pos().equals(pos);
+    }
+
+    /** True when the panel is paused on a different broadcaster after an unbind. */
+    public static boolean isDetachedElsewhere(ServerPlayer player, ResourceLocation dimension, BlockPos pos) {
+        Session session = DETACHED.get(player.getUUID());
+        return session != null && (!session.dimension().equals(dimension) || !session.pos().equals(pos));
+    }
+
+    /** True when the panel is attached somewhere other than this broadcaster, either live or paused by an unbind. */
+    public static boolean isAttachedElsewhere(ServerPlayer player, ResourceLocation dimension, BlockPos pos) {
+        return isWatchingOther(player, dimension, pos) || isDetachedElsewhere(player, dimension, pos);
     }
 
     /** Re-attaches viewers after a broadcaster's chunk reloads, since the machine instance is recreated. */
@@ -155,6 +211,7 @@ public final class HudSessions {
             return;
         }
         PENDING.remove(player.getUUID());
+        DETACHED.remove(player.getUUID());
         Session session = SESSIONS.remove(player.getUUID());
         if (session != null) {
             WirelessEuBroadcasterMachine machine = resolve(player, session);

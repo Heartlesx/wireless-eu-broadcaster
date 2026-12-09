@@ -1,6 +1,7 @@
 package com.wirelesseu.item;
 
 import com.gregtechceu.gtceu.api.machine.MetaMachine;
+import com.wirelesseu.hud.HudSessions;
 import com.wirelesseu.machine.WirelessEuBroadcasterMachine;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -70,11 +71,13 @@ public final class EnergyBindingCardItem extends Item {
         if (level.isClientSide) {
             return InteractionResultHolder.success(stack);
         }
-        if (getBinding(stack) == null) {
+        Binding binding = getBinding(stack);
+        if (binding == null) {
             player.sendSystemMessage(Component.translatable("chat.wireless_eu.binding_card_not_bound"));
             return InteractionResultHolder.success(stack);
         }
         clear(stack);
+        HudSessions.detachOnUnbind(player, binding);
         player.sendSystemMessage(Component.translatable("chat.wireless_eu.binding_card_unbound_done"));
         return InteractionResultHolder.success(stack);
     }

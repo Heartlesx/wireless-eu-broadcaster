@@ -95,5 +95,8 @@
   "gui.wireless_eu.hud_total": "Total",
   "gui.wireless_eu.hud_offline": "Target offline / chunk unloaded",
   "chat.wireless_eu.hud_not_bound": "Sneak-right-click a broadcaster to bind an Energy Binding Card first.",
-  "chat.wireless_eu.hud_offline": "The broadcaster is offline."
+  "chat.wireless_eu.hud_offline": "The broadcaster is offline.",
+  "chat.wireless_eu.hud_detached_on_unbind": "Energy Binding Card unbound; the power HUD stopped updating. A fresh /wireless_eu ui open is needed after rebinding.",
+  "chat.wireless_eu.hud_rebind_hint": "The power HUD is still attached to the previous broadcaster; run /wireless_eu ui open to switch it.",
+  "chat.wireless_eu.hud_rebind_same": "The power HUD is still paused on this broadcaster; run /wireless_eu ui open to resume it."
 }
