@@ -36,11 +36,16 @@ public final class WirelessEuTopPlugin implements Function<ITheOneProbe, Void> {
             }
             info.text("Wireless EU: " + WirelessEuBroadcasterMachine.tierName(machine.getTierValue()));
             info.text("EU: " + WirelessEuBroadcasterMachine.formatCompactEu(machine.getInputPerSecond()) + "/s input");
+            long bufferPercent = machine.getStoredEu().multiply(java.math.BigInteger.valueOf(10000L))
+                    .divide(machine.getCapacityEu()).longValue();
             info.text("Buffer: " + WirelessEuBroadcasterMachine.formatCompactEu(machine.getStoredEu()) + " / "
-                    + WirelessEuBroadcasterMachine.formatCompactEu(machine.getCapacityEu()) + " EU");
-            info.text("Links: " + (machine.getConnections().size() + machine.getRemoteConnections().size()));
-            info.progress(machine.getStoredEu().multiply(java.math.BigInteger.valueOf(10000L))
-                    .divide(machine.getCapacityEu()).longValue(), 10000L);
+                    + WirelessEuBroadcasterMachine.formatCompactEu(machine.getCapacityEu()) + " EU ("
+                    + (bufferPercent / 100L) + "%)");
+            info.text("Links: " + machine.getConnections().size() + " local / "
+                    + machine.getRemoteConnections().size() + " remote");
+            info.text("Full in: " + WirelessEuBroadcasterMachine.formatDuration(machine.getFillTimeSeconds()));
+            info.text("Empty in: " + WirelessEuBroadcasterMachine.formatDuration(machine.getDepletionTimeSeconds()));
+            info.progress(bufferPercent, 10000L);
         }
     }
 }

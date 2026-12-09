@@ -9,6 +9,8 @@ import com.wirelesseu.client.WirelessEuBroadcasterRenderer;
 import com.wirelesseu.command.WirelessEuCommand;
 import com.wirelesseu.gui.WirelessEuContainer;
 import com.wirelesseu.gui.WirelessEuGuiHandler;
+import com.wirelesseu.hud.HudHistory;
+import com.wirelesseu.hud.HudSessions;
 import com.wirelesseu.item.EnergyBindingCardItem;
 import com.wirelesseu.network.WirelessEuNetwork;
 import gregtech.api.GTValues;
@@ -78,6 +80,8 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
     public static final int RANGE = 384;
     public static final int UPGRADE_CIRCUIT_COUNT = 32;
     public static final int LINK_BATCH_SIZE = 32;
+    /** Sentinel returned by the ETA helpers when the value never runs out; the 1.20.1 build uses -2 as well. */
+    public static final int INFINITE_SECONDS = -2;
     // Dc = decillion (10^33), Ud = undecillion (10^36).
     private static final String[] COMPACT_EU_SUFFIXES = {"", "K", "M", "G", "T", "P", "E", "Z", "Y", "R", "Q", "Dc", "Ud"};
 
@@ -96,6 +100,10 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
     private final EnumMap<EnumFacing, Boolean> inputFirewallCache = new EnumMap<>(EnumFacing.class);
     private UUID ownerUuid;
     private boolean crossDimensionUnlocked;
+    private final HudHistory hudHistory = new HudHistory();
+    /** EU actually accepted by the targets since the last HUD sample, so the chart plots real output. */
+    private BigInteger pendingOutput = BigInteger.ZERO;
+    private final Set<UUID> hudViewers = new HashSet<>();
 
     public WirelessEuBroadcasterMachine(ResourceLocation id, int tier) {
         super(id, tier, 16);
@@ -161,6 +169,12 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
     @Override
     public void initFromItemStackData(NBTTagCompound tag) {
         super.initFromItemStackData(tag);
+        // A broadcaster that was broken keeps 90% of its buffer on the dropped item; restore it before the creative
+        // full-test override so that the test item always ends up full.
+        if (tag.hasKey("BigEnergyStored", 8)) {
+            BigInteger kept = new BigInteger(tag.getString("BigEnergyStored"));
+            ((AmplifyingLaserContainer) energyContainer).changeEnergy(kept.subtract(getStoredEu()));
+        }
         if (tag.getBoolean("WirelessEuFullTest")) {
             ((AmplifyingLaserContainer) energyContainer).changeEnergy(getCapacityEu().subtract(getStoredEu()));
         }
@@ -174,6 +188,10 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
         tooltip.add("Output: unlimited amperage at machine voltage");
         tooltip.add("Buffer: " + formatCompactEu(AmplifyingLaserContainer.CAPACITY) + " EU");
         tooltip.add("Range: " + RANGE + " blocks");
+        if (stack.hasTagCompound() && stack.getTagCompound().hasKey("BigEnergyStored", 8)) {
+            tooltip.add(I18n.format("tooltip.wireless_eu.stored_eu", formatCompactEu(
+                    new BigInteger(stack.getTagCompound().getString("BigEnergyStored")))));
+        }
     }
 
     @Override
@@ -213,6 +231,7 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
             updateInputRate();
             validateConnections();
             syncOpenTerminals();
+            pushHudSample();
         }
     }
 
@@ -270,6 +289,7 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
             if (accepted > 0L) {
                 long transferred = accepted * voltage;
                 energyContainer.changeEnergy(-transferred);
+                pendingOutput = pendingOutput.add(BigInteger.valueOf(transferred));
             }
         }
         roundRobinIndex = (start + 1) % targets.size();
@@ -284,6 +304,19 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
             }
             if (findTarget(getWorld(), target.pos, false) == null) {
                 local.remove();
+            }
+        }
+        // Remote entries survived until a manual disconnect in the 1.12.2 build; the 1.20.1 build drops them as soon
+        // as the target is provably gone, so unloaded dimensions keep their link and destroyed machines do not.
+        Iterator<Map.Entry<String, WirelessRemoteTarget>> remote = remoteConnections.entrySet().iterator();
+        while (remote.hasNext()) {
+            WirelessRemoteTarget target = remote.next().getValue();
+            World world = DimensionManager.getWorld(target.dimension);
+            if (world == null || !world.isBlockLoaded(target.pos)) {
+                continue;
+            }
+            if (findTarget(world, target.pos, false) == null) {
+                remote.remove();
             }
         }
         markDirty();
@@ -327,7 +360,7 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
         BigInteger output = getConnectedLoadEuPerTick();
         BigInteger stored = getStoredEu();
         if (bufferIncreasing || output.signum() <= 0 || stored.signum() <= 0) {
-            return BigInteger.ZERO;
+            return BigInteger.valueOf(INFINITE_SECONDS);
         }
         BigInteger outputPerSecond = output.multiply(BigInteger.valueOf(20L));
         return stored.add(outputPerSecond).subtract(BigInteger.ONE).divide(outputPerSecond);
@@ -346,6 +379,47 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
 
     public boolean isOwner(EntityPlayer player) {
         return ownerUuid == null || ownerUuid.equals(player.getUniqueID());
+    }
+
+    @Override
+    public void onLoad() {
+        super.onLoad();
+        // The holder recreates the machine when its chunk reloads, so re-attaching the viewers here keeps a panel
+        // alive across a chunk unload instead of silently going offline.
+        HudSessions.restore(this);
+    }
+
+    /** Rolls one HUD history sample and pushes it to the players currently watching this broadcaster. */
+    private void pushHudSample() {
+        double inputEuPerTick = inputPerSecond.doubleValue() / 20.0D;
+        double outputEuPerTick = pendingOutput.doubleValue() / 20.0D;
+        pendingOutput = BigInteger.ZERO;
+        long tick = getOffsetTimer();
+        hudHistory.push(tick, inputEuPerTick, outputEuPerTick);
+        if (hudViewers.isEmpty() || getWorld() == null || getWorld().isRemote) {
+            return;
+        }
+        for (UUID viewer : new ArrayList<>(hudViewers)) {
+            EntityPlayerMP player = getWorld().getMinecraftServer() == null ? null
+                    : getWorld().getMinecraftServer().getPlayerList().getPlayerByUUID(viewer);
+            if (player == null) {
+                hudViewers.remove(viewer);
+            } else {
+                WirelessEuNetwork.sendHudUpdate(player, this, tick, inputEuPerTick, outputEuPerTick);
+            }
+        }
+    }
+
+    public void addHudViewer(EntityPlayerMP player) {
+        hudViewers.add(player.getUniqueID());
+    }
+
+    public void removeHudViewer(EntityPlayerMP player) {
+        hudViewers.remove(player.getUniqueID());
+    }
+
+    public HudHistory getHudHistory() {
+        return hudHistory;
     }
 
     public boolean isUpgradeCircuit(ItemStack stack) {
@@ -495,6 +569,33 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
     public void getDrops(List<ItemStack> itemDrops, EntityPlayer player) {
         super.getDrops(itemDrops, player);
         addUpgradeCircuitDrops(itemDrops);
+        keepBufferOnDrop(itemDrops);
+    }
+
+    /**
+     * {@code BlockMachine#getDrops} already produced the machine item and called {@code writeItemStackData} on it, so
+     * the buffer is written here instead: the creative tab and the pick-block item stay empty, and a break that does
+     * not run the drop pipeline (explosions) still loses everything, exactly like the 1.20.1 build.
+     */
+    private void keepBufferOnDrop(List<ItemStack> drops) {
+        BigInteger stored = getStoredEu();
+        if (stored.signum() <= 0) {
+            return;
+        }
+        BigInteger kept = stored.subtract(stored.divide(BigInteger.TEN));
+        ItemStack self = getStackForm();
+        for (ItemStack stack : drops) {
+            if (!stack.isItemEqual(self)) {
+                continue;
+            }
+            NBTTagCompound tag = stack.getTagCompound();
+            if (tag == null) {
+                tag = new NBTTagCompound();
+                stack.setTagCompound(tag);
+            }
+            tag.setString("BigEnergyStored", kept.toString());
+            return;
+        }
     }
 
     public void addUpgradeCircuitDrops(List<ItemStack> drops) {
@@ -509,7 +610,8 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
         NEEDS_UPGRADE,
         TIER_TOO_HIGH,
         NOT_TARGET,
-        NOT_OWNER
+        NOT_OWNER,
+        BROADCASTER_LIMIT
     }
 
     public static final class AutoConnectResult {
@@ -531,7 +633,7 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
         EnergyBindingCardItem.Binding binding = EnergyBindingCardItem.getBinding(card);
         if (binding != null && binding.dimension == dimension && binding.pos.equals(getPos())) {
             player.sendMessage(new TextComponentTranslation("chat.wireless_eu.binding_card_bound").appendSibling(
-                    locationText(WirelessEuCommand.teleportCommand(getPos()),
+                    locationText(WirelessEuCommand.teleportCommand(player, getPos()),
                             "chat.wireless_eu.broadcaster_location_hover", getPos())));
             return;
         }
@@ -539,8 +641,16 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
         EnergyBindingCardItem.bind(card, dimension, getPos());
         player.sendMessage(new TextComponentTranslation(rebound
                         ? "chat.wireless_eu.binding_card_rebound" : "chat.wireless_eu.binding_card_bound")
-                .appendSibling(locationText(WirelessEuCommand.teleportCommand(getPos()),
+                .appendSibling(locationText(WirelessEuCommand.teleportCommand(player, getPos()),
                         "chat.wireless_eu.broadcaster_location_hover", getPos())));
+        // The panel is deliberately locked to the machine it was opened on, so a rebind does not move it. Say so
+        // instead of leaving the player wondering why the chart still shows the old broadcaster. Unbinding first
+        // leaves the panel paused on that same machine, which also needs a fresh open to resume.
+        if (HudSessions.isDetachedAt(player, dimension, getPos())) {
+            player.sendMessage(new TextComponentTranslation("chat.wireless_eu.hud_rebind_same"));
+        } else if (HudSessions.isAttachedElsewhere(player, dimension, getPos())) {
+            player.sendMessage(new TextComponentTranslation("chat.wireless_eu.hud_rebind_hint"));
+        }
     }
 
     /**
@@ -567,6 +677,9 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
         }
         if (!isPotentialLinkTarget(targetWorld, targetPos)) {
             return new AutoConnectResult(AutoConnectStatus.NOT_TARGET, null);
+        }
+        if (findConflictingBroadcaster() != null) {
+            return new AutoConnectResult(AutoConnectStatus.BROADCASTER_LIMIT, null);
         }
         WirelessTarget target = findTarget(targetWorld, targetPos, false);
         if (target == null) {
@@ -731,7 +844,7 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
 
     private void sendConflictingBroadcasterMessage(EntityPlayerMP player, BlockPos position) {
         player.sendMessage(new TextComponentTranslation("chat.wireless_eu.broadcaster_conflict").appendSibling(
-                locationText(WirelessEuCommand.teleportCommand(position),
+                locationText(WirelessEuCommand.teleportCommand(player, position),
                         "chat.wireless_eu.broadcaster_location_hover", position)));
     }
 
@@ -742,16 +855,17 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
                 && Math.abs(pos.getZ() - origin.getZ()) <= RANGE;
     }
 
-    public List<WirelessEuNetwork.HigherBroadcasterInfo> getHigherBroadcasters() {
+    public List<WirelessEuNetwork.HigherBroadcasterInfo> getHigherBroadcasters(EntityPlayer player) {
         List<WirelessEuNetwork.HigherBroadcasterInfo> result = new ArrayList<>();
-        for (WirelessEuBroadcasterMachine candidate : findHigherBroadcasters()) {
+        for (WirelessEuBroadcasterMachine candidate : findHigherBroadcasters(player)) {
             result.add(new WirelessEuNetwork.HigherBroadcasterInfo(candidate.getPos(), candidate.getTier(),
                     (long) candidate.getPos().distanceSq(getPos())));
         }
         return result;
     }
 
-    private List<WirelessEuBroadcasterMachine> findHigherBroadcasters() {
+    /** Only broadcasters the requester may migrate into, matching the 1.20.1 owner filter. */
+    private List<WirelessEuBroadcasterMachine> findHigherBroadcasters(EntityPlayer player) {
         List<WirelessEuBroadcasterMachine> result = new ArrayList<>();
         if (getWorld() == null) {
             return result;
@@ -765,7 +879,7 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
                 continue;
             }
             WirelessEuBroadcasterMachine candidate = (WirelessEuBroadcasterMachine) meta;
-            if (candidate.getTier() > getTier()
+            if (candidate.getTier() > getTier() && candidate.isOwner(player)
                     && candidate.getPos().distanceSq(getPos()) <= (double) RANGE * RANGE) {
                 result.add(candidate);
             }
@@ -780,7 +894,7 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
                 : selectedTargets.iterator().next();
         WirelessEuBroadcasterMachine destination = null;
         if (selected != null) {
-            for (WirelessEuBroadcasterMachine candidate : findHigherBroadcasters()) {
+            for (WirelessEuBroadcasterMachine candidate : findHigherBroadcasters(player)) {
                 if (candidate.getPos().equals(selected.pos)) {
                     destination = candidate;
                     break;
@@ -789,6 +903,10 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
         }
         if (destination == null) {
             player.sendMessage(new TextComponentTranslation("chat.wireless_eu.migration_not_found"));
+            return;
+        }
+        if (!destination.isOwner(player)) {
+            player.sendMessage(new TextComponentTranslation("chat.wireless_eu.migration_owner"));
             return;
         }
         if (crossDimensionUnlocked && !destination.crossDimensionUnlocked) {
@@ -832,7 +950,7 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
                 continue;
             }
             player.sendMessage(new TextComponentTranslation("chat.wireless_eu.target_location").appendSibling(
-                    locationText(WirelessEuCommand.teleportTargetCommand(reference.dimension, reference.pos),
+                    locationText(WirelessEuCommand.teleportTargetCommand(player, reference.dimension, reference.pos),
                             "chat.wireless_eu.target_location_hover", reference.pos)));
         }
     }
@@ -843,12 +961,12 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
             return;
         }
         BlockPos requested = targets.iterator().next().pos;
-        for (WirelessEuBroadcasterMachine candidate : findHigherBroadcasters()) {
+        for (WirelessEuBroadcasterMachine candidate : findHigherBroadcasters(player)) {
             if (!candidate.getPos().equals(requested)) {
                 continue;
             }
             player.sendMessage(new TextComponentTranslation("chat.wireless_eu.broadcaster_location").appendSibling(
-                    locationText(WirelessEuCommand.teleportCommand(candidate.getPos()),
+                    locationText(WirelessEuCommand.teleportCommand(player, candidate.getPos()),
                             "chat.wireless_eu.broadcaster_location_hover", candidate.getPos())));
             return;
         }
@@ -1024,8 +1142,9 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
         if (world == getWorld() && pos.equals(getPos())) {
             return null;
         }
-        if (requireRange && !crossDimensionUnlocked
-                && (world != getWorld() || pos.distanceSq(getPos()) > (double) RANGE * RANGE)) {
+        // Same rule as the 1.20.1 build: the range check is a 384 block cube and the upgrade circuits only widen
+        // where a target may be written to, never what the scan/refresh path accepts.
+        if (requireRange && (world != getWorld() || !isInRange(pos))) {
             return null;
         }
         MetaTileEntity machine = getMetaTileEntity(world, pos);
@@ -1149,6 +1268,9 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
     }
 
     public static String formatDuration(BigInteger seconds) {
+        if (seconds.intValue() == INFINITE_SECONDS) {
+            return I18n.format("gui.wireless_eu.duration_infinite");
+        }
         if (seconds.signum() < 0) {
             return I18n.format("gui.wireless_eu.duration_none");
         }

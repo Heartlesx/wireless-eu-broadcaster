@@ -90,7 +90,8 @@ public final class WirelessBroadcasterScreen extends GuiScreen {
         if (searchBox != null) {
             searchBox.updateCursorCounter();
         }
-        WirelessEuNetwork.ConnectionRejection rejection = ClientBroadcasterState.takeConnectionRejection(pos);
+        WirelessEuNetwork.ConnectionRejection rejection =
+                ClientBroadcasterState.takeConnectionRejection(currentDimension(), pos);
         if (rejection != null) {
             rejectionMessage = rejectionText(rejection);
             migrationMenu = false;
@@ -603,7 +604,11 @@ public final class WirelessBroadcasterScreen extends GuiScreen {
     }
 
     private BroadcasterState state() {
-        return ClientBroadcasterState.get(pos);
+        return ClientBroadcasterState.get(currentDimension(), pos);
+    }
+
+    private int currentDimension() {
+        return mc == null || mc.world == null ? 0 : mc.world.provider.getDimension();
     }
 
     private static String rejectionText(WirelessEuNetwork.ConnectionRejection rejection) {

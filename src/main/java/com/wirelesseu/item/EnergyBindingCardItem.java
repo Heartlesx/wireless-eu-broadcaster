@@ -1,6 +1,7 @@
 package com.wirelesseu.item;
 
 import com.wirelesseu.WirelessEuMod;
+import com.wirelesseu.hud.HudSessions;
 import com.wirelesseu.machine.WirelessEuBroadcasterMachine;
 import com.wirelesseu.machine.WirelessEuMachines;
 import net.minecraft.client.resources.I18n;
@@ -69,6 +70,7 @@ public final class EnergyBindingCardItem extends Item {
             return new ActionResult<>(EnumActionResult.SUCCESS, stack);
         }
         clear(stack);
+        HudSessions.detachOnUnbind(player, binding);
         player.sendMessage(new TextComponentTranslation("chat.wireless_eu.binding_card_unbound_done"));
         return new ActionResult<>(EnumActionResult.SUCCESS, stack);
     }

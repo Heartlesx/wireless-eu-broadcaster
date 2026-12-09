@@ -12,6 +12,7 @@ import io.netty.buffer.ByteBuf;
 import net.minecraft.client.Minecraft;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.World;
 import net.minecraftforge.fml.common.network.ByteBufUtils;
 import net.minecraftforge.fml.common.network.NetworkRegistry;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
@@ -31,6 +32,14 @@ import java.util.Set;
  * This mirrors the 1.20.1 screen protocol without a menu container payload channel.
  */
 public final class WirelessEuNetwork {
+    /**
+     * Contract version of the payload set on this channel. The 1.20.1 build tracks the same idea as protocol 11;
+     * this line adds the HUD packet, hence 12. FML already refuses a client whose mod version differs from the
+     * server (`@Mod.acceptableRemoteVersions` defaults to an exact match), so the constant documents the payload
+     * revision rather than acting as the gate.
+     */
+    public static final String PROTOCOL_VERSION = "12";
+
     private static final SimpleNetworkWrapper CHANNEL =
             NetworkRegistry.INSTANCE.newSimpleChannel(WirelessEuMod.MOD_ID);
     private static int nextPacketId;
@@ -42,6 +51,34 @@ public final class WirelessEuNetwork {
         CHANNEL.registerMessage(StateHandler.class, StateMessage.class, nextPacketId++, Side.CLIENT);
         CHANNEL.registerMessage(RejectedHandler.class, RejectedMessage.class, nextPacketId++, Side.CLIENT);
         CHANNEL.registerMessage(ActionHandler.class, ActionMessage.class, nextPacketId++, Side.SERVER);
+        CHANNEL.registerMessage(HudPacket.Handler.class, HudPacket.class, nextPacketId++, Side.CLIENT);
+    }
+
+    public static void sendHudSnapshot(EntityPlayerMP player, WirelessEuBroadcasterMachine broadcaster) {
+        int count = broadcaster.getHudHistory().count();
+        long[] ticks = new long[count];
+        double[] inputs = new double[count];
+        double[] outputs = new double[count];
+        for (int index = 0; index < count; index++) {
+            ticks[index] = broadcaster.getHudHistory().tick(index);
+            inputs[index] = broadcaster.getHudHistory().input(index);
+            outputs[index] = broadcaster.getHudHistory().output(index);
+        }
+        CHANNEL.sendTo(new HudPacket(broadcaster.getWorld().provider.getDimension(), broadcaster.getPos(),
+                HudPacket.SNAPSHOT, ticks, inputs, outputs,
+                broadcaster.getStoredEu().toString(), broadcaster.getCapacityEu().toString()), player);
+    }
+
+    public static void sendHudUpdate(EntityPlayerMP player, WirelessEuBroadcasterMachine broadcaster, long tick,
+                                     double inputEuPerTick, double outputEuPerTick) {
+        CHANNEL.sendTo(new HudPacket(broadcaster.getWorld().provider.getDimension(), broadcaster.getPos(),
+                HudPacket.UPDATE, new long[]{tick}, new double[]{inputEuPerTick}, new double[]{outputEuPerTick},
+                broadcaster.getStoredEu().toString(), broadcaster.getCapacityEu().toString()), player);
+    }
+
+    public static void sendHudClose(EntityPlayerMP player, int dimension, BlockPos pos) {
+        CHANNEL.sendTo(new HudPacket(dimension, pos, HudPacket.CLOSE, new long[0], new double[0], new double[0],
+                "0", "0"), player);
     }
 
     public static void sendState(EntityPlayerMP player, WirelessEuBroadcasterMachine broadcaster) {
@@ -132,7 +169,7 @@ public final class WirelessEuNetwork {
                     broadcaster.getInputPerSecond(), broadcaster.getFillTimeSeconds(),
                     broadcaster.getDepletionTimeSeconds(), broadcaster.getConnectedLoadEuPerTick(),
                     broadcaster.getScanResults(), broadcaster.getConnections(), broadcaster.getRemoteConnections(),
-                    connected, broadcaster.getHigherBroadcasters());
+                    connected, broadcaster.getHigherBroadcasters(player));
         }
 
         @Override
@@ -313,7 +350,9 @@ public final class WirelessEuNetwork {
                 Minecraft.getMinecraft().addScheduledTask(new Runnable() {
                     @Override
                     public void run() {
-                        ClientBroadcasterState.putConnectionRejection(pos, rejection);
+                        World world = Minecraft.getMinecraft().world;
+                        ClientBroadcasterState.putConnectionRejection(
+                                world == null ? 0 : world.provider.getDimension(), pos, rejection);
                     }
                 });
             }

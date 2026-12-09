@@ -93,7 +93,8 @@ public final class AutoConnectHandler {
         switch (result.status) {
             case CONNECTED:
                 ITextComponent message = new TextComponentTranslation("chat.wireless_eu.binding_connected",
-                        result.targetName).appendSibling(targetLocation(targetWorld.provider.getDimension(), targetPos));
+                        result.targetName).appendSibling(targetLocation(player,
+                                targetWorld.provider.getDimension(), targetPos));
                 player.sendMessage(message);
                 player.sendStatusMessage(message, true);
                 break;
@@ -105,6 +106,16 @@ public final class AutoConnectHandler {
                 } else {
                     EnergyBindingCardItem.setUpgradeWarned(card, true);
                     player.sendMessage(new TextComponentTranslation("chat.wireless_eu.binding_needs_upgrade"));
+                }
+                break;
+            case BROADCASTER_LIMIT:
+                // Only one same-tier broadcaster may be linked inside the cube; keep the target queued until the
+                // conflicting one is gone, like the 1.20.1 build does.
+                if (EnergyBindingCardItem.addPendingTarget(card, targetWorld.provider.getDimension(), targetPos) < 0) {
+                    player.sendMessage(new TextComponentTranslation("chat.wireless_eu.binding_queue_full",
+                            EnergyBindingCardItem.MAX_PENDING_TARGETS));
+                } else {
+                    player.sendMessage(new TextComponentTranslation("chat.wireless_eu.binding_broadcaster_conflict"));
                 }
                 break;
             case TIER_TOO_HIGH:
@@ -162,6 +173,7 @@ public final class AutoConnectHandler {
                     connected++;
                     break;
                 case NEEDS_UPGRADE:
+                case BROADCASTER_LIMIT:
                     keep.add(entry);
                     upgradeBlocked = true;
                     break;
@@ -203,8 +215,9 @@ public final class AutoConnectHandler {
         }
     }
 
-    private static ITextComponent targetLocation(int dimension, BlockPos pos) {
-        return WirelessEuBroadcasterMachine.locationText(WirelessEuCommand.teleportTargetCommand(dimension, pos),
+    private static ITextComponent targetLocation(EntityPlayer player, int dimension, BlockPos pos) {
+        return WirelessEuBroadcasterMachine.locationText(
+                WirelessEuCommand.teleportTargetCommand(player, dimension, pos),
                 "chat.wireless_eu.target_location_hover", pos);
     }
 }

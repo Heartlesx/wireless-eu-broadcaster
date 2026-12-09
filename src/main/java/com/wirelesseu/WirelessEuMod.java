@@ -1,10 +1,14 @@
 package com.wirelesseu;
 
+import com.wirelesseu.client.WirelessEuClientConfig;
+import com.wirelesseu.client.WirelessEuHudInput;
+import com.wirelesseu.client.WirelessEuHudOverlay;
 import com.wirelesseu.client.WirelessEuModels;
 import com.wirelesseu.client.WirelessEuRangePreview;
 import com.wirelesseu.command.WirelessEuCommand;
 import com.wirelesseu.event.AutoConnectHandler;
 import com.wirelesseu.gui.WirelessEuGuiHandler;
+import com.wirelesseu.hud.HudSessions;
 import com.wirelesseu.item.WirelessEuItems;
 import com.wirelesseu.machine.WirelessEuBroadcasterMachine;
 import com.wirelesseu.machine.WirelessEuMachines;
@@ -35,7 +39,7 @@ import org.apache.logging.log4j.Logger;
         dependencies = "required-after:gregtech;after:theoneprobe")
 public final class WirelessEuMod {
     public static final String MOD_ID = "wireless_eu";
-    public static final String VERSION = "2.1.4-dev.13-forge-1.12.2";
+    public static final String VERSION = "2.1.4-dev.14-forge-1.12.2";
     public static boolean enableEnergyAmplification = true;
     public static boolean enableAutoConnect = true;
     public static final Logger LOGGER = LogManager.getLogger(MOD_ID);
@@ -45,6 +49,7 @@ public final class WirelessEuMod {
         instance = this;
         WirelessEuItems.register();
         AutoConnectHandler.register();
+        HudSessions.register();
         MinecraftForge.EVENT_BUS.register(WirelessEuMachines.class);
         MinecraftForge.EVENT_BUS.register(this);
     }
@@ -65,6 +70,7 @@ public final class WirelessEuMod {
             // ModelRegistryEvent fires at the end of the preInit phase (Loader.preinitializeMods), so the handler
             // must be registered before that point - init() would be too late and items would render as missing models.
             WirelessEuModels.register();
+            WirelessEuClientConfig.load(event.getModConfigurationDirectory());
         }
         if (config.hasChanged()) {
             config.save();
@@ -77,6 +83,8 @@ public final class WirelessEuMod {
     public void init(FMLInitializationEvent event) {
         if (FMLCommonHandler.instance().getSide().isClient()) {
             WirelessEuRangePreview.register();
+            MinecraftForge.EVENT_BUS.register(WirelessEuHudOverlay.class);
+            MinecraftForge.EVENT_BUS.register(WirelessEuHudInput.class);
         }
         FMLInterModComms.sendFunctionMessage("theoneprobe", "getTheOneProbe",
                 "com.wirelesseu.integration.WirelessEuTopPlugin");
