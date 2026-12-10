@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.1.6-dev.5-forge-1.20.1
+
+The power chart is taller and no longer draws as a comb of 1px spikes under bursty loads.
+
+### Changes
+
+- Panel height 110 -> 132 and the plot area 22px -> 44px, so the amplitude of the trace is readable.
+- Samples are collapsed into screen columns before drawing: each column uses the mean of the samples that fall into it. With 300 points across ~184px several samples used to share a column and each was drawn as its own 1px stroke.
+
 ## 2.1.6-dev.4-forge-1.20.1
 
 The power HUD now stops when its Energy Binding Card is unbound, matching the 1.12.2 behaviour.
