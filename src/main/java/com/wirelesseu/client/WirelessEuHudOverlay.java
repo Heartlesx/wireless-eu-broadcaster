@@ -22,7 +22,7 @@ import java.math.BigDecimal;
  */
 public final class WirelessEuHudOverlay {
     private static final int PANEL_WIDTH = 200;
-    private static final int PANEL_HEIGHT = 110;
+    private static final int PANEL_HEIGHT = 132;
     private static final int COLOR_PANEL = 0xE0101010;
     private static final int COLOR_BORDER = 0xFF3A3A3A;
     private static final int COLOR_SEPARATOR = 0xFF2A2A2A;
@@ -133,7 +133,7 @@ public final class WirelessEuHudOverlay {
         int chartX = x + 6;
         int chartY = y + 46;
         int chartWidth = PANEL_WIDTH - 12;
-        int chartHeight = 42;
+        int chartHeight = 64;
         fill(chartX, chartY, chartX + chartWidth, chartY + chartHeight, COLOR_CHART);
         frame(chartX, chartY, chartX + chartWidth, chartY + chartHeight, COLOR_BORDER);
         int left = chartX + 2;
@@ -150,12 +150,12 @@ public final class WirelessEuHudOverlay {
             drawChart(minecraft, chartX, chartY, left, right, top, bottom, total, visible);
         }
 
-        text(minecraft, I18n.format("gui.wireless_eu.hud_total"), x + 6, y + 94, COLOR_DIM);
+        text(minecraft, I18n.format("gui.wireless_eu.hud_total"), x + 6, y + 116, COLOR_DIM);
         String totalText = online
                 ? WirelessEuBroadcasterMachine.formatCompactEu(HudState.storedEu()) + " / "
                 + WirelessEuBroadcasterMachine.formatCompactEu(HudState.capacityEu())
                 : "-- / --";
-        text(minecraft, totalText, x + 42, y + 94, COLOR_VALUE);
+        text(minecraft, totalText, x + 42, y + 116, COLOR_VALUE);
     }
 
     private static void drawChart(Minecraft minecraft, int chartX, int chartY, int left, int right,
@@ -168,23 +168,45 @@ public final class WirelessEuHudOverlay {
         text(minecraft, formatRate(ceiling), chartX + 4, chartY + 3, COLOR_DIM);
 
         int plotWidth = Math.max(1, right - left - 1);
+        int columns = plotWidth + 1;
         int start = total - visible;
-        int previousX = 0;
-        int previousInputY = 0;
-        int previousOutputY = 0;
+        // Collapse samples into screen columns: with 300 points across ~184px several samples share a column,
+        // and drawing each of them separately turns the line into a comb of 1px spikes.
+        double[] columnInput = new double[columns];
+        double[] columnOutput = new double[columns];
+        int[] columnCount = new int[columns];
+        long[] columnFirstTick = new long[columns];
+        long[] columnLastTick = new long[columns];
         for (int offset = 0; offset < visible; offset++) {
             int index = start + offset;
-            int x = left + (int) Math.round((double) offset * plotWidth / Math.max(1, visible - 1));
-            int inputY = mapY(HudState.input(index), ceiling, top, bottom);
-            int outputY = mapY(HudState.output(index), ceiling, top, bottom);
-            if (offset > 0) {
-                long tickDelta = HudState.tick(index) - HudState.tick(index - 1);
+            int column = visible <= 1 ? 0 : (int) Math.round((double) offset * plotWidth / (visible - 1));
+            if (columnCount[column] == 0) {
+                columnFirstTick[column] = HudState.tick(index);
+            }
+            columnLastTick[column] = HudState.tick(index);
+            columnInput[column] += HudState.input(index);
+            columnOutput[column] += HudState.output(index);
+            columnCount[column]++;
+        }
+
+        int previousColumn = -1;
+        int previousInputY = 0;
+        int previousOutputY = 0;
+        for (int column = 0; column < columns; column++) {
+            if (columnCount[column] == 0) {
+                continue;
+            }
+            int x = left + column;
+            int inputY = mapY(columnInput[column] / columnCount[column], ceiling, top, bottom);
+            int outputY = mapY(columnOutput[column] / columnCount[column], ceiling, top, bottom);
+            if (previousColumn >= 0) {
+                long tickDelta = columnFirstTick[column] - columnLastTick[previousColumn];
                 if (tickDelta > 0L && tickDelta <= 40L) {
-                    line(previousX, previousInputY, x, inputY, COLOR_INPUT);
-                    line(previousX, previousOutputY, x, outputY, COLOR_OUTPUT);
+                    line(left + previousColumn, previousInputY, x, inputY, COLOR_INPUT);
+                    line(left + previousColumn, previousOutputY, x, outputY, COLOR_OUTPUT);
                 }
             }
-            previousX = x;
+            previousColumn = column;
             previousInputY = inputY;
             previousOutputY = outputY;
         }
