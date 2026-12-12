@@ -14,9 +14,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 public final class ClientBroadcasterState {
     private static final Map<StateKey, State> STATES = new ConcurrentHashMap<>();
-    private static final Map<StateKey, WirelessEuNetwork.ConnectionRejection> CONNECTION_REJECTIONS =
-            new ConcurrentHashMap<>();
-
     private ClientBroadcasterState() {
     }
 
@@ -28,17 +25,12 @@ public final class ClientBroadcasterState {
         STATES.put(new StateKey(state.dimension(), state.pos()), state);
     }
 
-    public static void putConnectionRejection(ResourceLocation dimension, BlockPos pos,
-                                              WirelessEuNetwork.ConnectionRejection rejection) {
-        CONNECTION_REJECTIONS.put(new StateKey(dimension, pos), rejection);
-    }
-
-    public static WirelessEuNetwork.ConnectionRejection takeConnectionRejection(ResourceLocation dimension,
-                                                                               BlockPos pos) {
-        return CONNECTION_REJECTIONS.remove(new StateKey(dimension, pos));
+    public static void clear(ResourceLocation dimension, BlockPos pos) {
+        STATES.remove(new StateKey(dimension, pos));
     }
 
     public record State(ResourceLocation dimension, BlockPos pos, boolean canConfigure,
+                        int menuId, int tier, long sampleTick, BigInteger outputPerSecond, int scanned, int connected,
                         BigInteger storedEu, BigInteger capacityEu,
                         long voltage, BigInteger inputEuPerSecond, BigInteger fillTimeSeconds,
                         BigInteger depletionTimeSeconds, BigInteger connectedLoadEuPerTick,
@@ -47,7 +39,7 @@ public final class ClientBroadcasterState {
                         Set<WirelessEuNetwork.TargetReference> connectedTargets,
                         List<WirelessEuNetwork.HigherBroadcasterInfo> higherBroadcasters) {
         public static final State EMPTY = new State(ResourceLocation.fromNamespaceAndPath("minecraft", "overworld"),
-                BlockPos.ZERO, false, BigInteger.ZERO, BigInteger.ZERO, 0L, BigInteger.ZERO,
+                BlockPos.ZERO, false, -1, 0, -1, BigInteger.ZERO, 0, 0, BigInteger.ZERO, BigInteger.ZERO, 0L, BigInteger.ZERO,
                 BigInteger.valueOf(-1L), BigInteger.valueOf(-1L), BigInteger.ZERO,
                 List.<WirelessTarget>of(), List.<WirelessTarget>of(), List.<WirelessRemoteTarget>of(),
                 Set.<WirelessEuNetwork.TargetReference>of(), List.<WirelessEuNetwork.HigherBroadcasterInfo>of());

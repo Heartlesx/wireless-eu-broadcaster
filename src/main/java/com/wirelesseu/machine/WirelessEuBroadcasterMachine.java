@@ -106,6 +106,7 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
     private int hudSampleHead;
     private int hudSampleCount;
     private BigInteger pendingOutput = BigInteger.ZERO;
+    private BigInteger lastOutput = BigInteger.ZERO;
     private final Set<UUID> hudViewers = new HashSet<>();
 
     public WirelessEuBroadcasterMachine(IMachineBlockEntity holder, int tier) {
@@ -373,26 +374,37 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
             return;
         }
         if (!isOwner(player)) {
+            WirelessEuNetwork.feedback(player, true, "gui.wireless_eu.only_owner");
             sendStateTo(player);
             return;
         }
 
         switch (action) {
-            case SCAN -> scanTargets();
+            case SCAN -> {
+                scanTargets();
+                WirelessEuNetwork.feedback(player, false, "gui.wireless_eu.scanned", scanResults.size());
+            }
             case MIGRATE_TO_HIGHER -> migrateToHigherBroadcaster(player, selectedTargets);
             case CONNECT_SELECTED -> {
                 if (!selectedTargets.isEmpty()) {
                     BlockPos conflictingBroadcaster = findConflictingBroadcaster();
                     if (conflictingBroadcaster != null) {
-                        WirelessEuNetwork.sendConnectionRejected(player, getPos(),
-                                WirelessEuNetwork.ConnectionRejection.BROADCASTER_LIMIT);
+                        WirelessEuNetwork.feedback(player, true, "gui.wireless_eu.connection_rejected_broadcaster_limit");
                         sendConflictingBroadcasterMessage(player, conflictingBroadcaster);
                     } else {
-                        connectTargets(selectedTargets);
+                        int before = connections.size();
+                        connectTargets(new HashSet<>(selectedTargets));
+                        WirelessEuNetwork.feedback(player, false, "gui.wireless_eu.connected_count",
+                                connections.size() - before, selectedTargets.size());
                     }
                 }
             }
-            case DISCONNECT_SELECTED -> disconnectTargets(selectedTargets);
+            case DISCONNECT_SELECTED -> {
+                int before = connections.size() + remoteConnections.size();
+                disconnectTargets(selectedTargets);
+                WirelessEuNetwork.feedback(player, false, "gui.wireless_eu.disconnected_count",
+                        before - connections.size() - remoteConnections.size(), selectedTargets.size());
+            }
         }
         sendStateTo(player);
     }
@@ -435,6 +447,10 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
             return false;
         }
         return resolveReceiver(level, targetPos) != null;
+    }
+
+    public BigInteger getLastOutput() {
+        return lastOutput;
     }
 
     public BigInteger getInputPerSecond() {
@@ -493,21 +509,23 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
                 : findHigherBroadcasters().stream().filter(machine -> machine.getPos().equals(selected.pos()))
                 .findFirst().orElse(null);
         if (destination == null) {
+            WirelessEuNetwork.feedback(player, true, "chat.wireless_eu.migration_not_found");
             player.sendSystemMessage(Component.translatable("chat.wireless_eu.migration_not_found"));
             return;
         }
         if (!destination.isOwner(player)) {
+            WirelessEuNetwork.feedback(player, true, "chat.wireless_eu.migration_owner");
             player.sendSystemMessage(Component.translatable("chat.wireless_eu.migration_owner"));
             return;
         }
         if (crossDimensionUnlocked && !destination.crossDimensionUnlocked) {
-            WirelessEuNetwork.sendConnectionRejected(player, getPos(),
-                    WirelessEuNetwork.ConnectionRejection.MIGRATION_WIRELESS_UPGRADE_REQUIRED);
+            WirelessEuNetwork.feedback(player, true, "gui.wireless_eu.migration_wireless_upgrade_required");
             return;
         }
         BigInteger stored = getStoredEu();
         BigInteger free = destination.getCapacityEu().subtract(destination.getStoredEu());
         if (stored.compareTo(free) > 0) {
+            WirelessEuNetwork.feedback(player, true, "chat.wireless_eu.migration_capacity");
             player.sendSystemMessage(Component.translatable("chat.wireless_eu.migration_capacity"));
             return;
         }
@@ -525,6 +543,7 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
         crossDimensionUnlocked = false;
         markDirty();
         destination.markDirty();
+        WirelessEuNetwork.feedback(player, false, "chat.wireless_eu.migration_success");
         player.sendSystemMessage(Component.translatable("chat.wireless_eu.migration_success"));
     }
 
@@ -569,7 +588,8 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
     /** Rolls one HUD history sample and pushes it to the players currently watching this broadcaster. */
     private void pushHudSample(long tick) {
         double inputEuPerTick = inputPerSecond.doubleValue() / 20.0D;
-        double outputEuPerTick = pendingOutput.doubleValue() / 20.0D;
+        lastOutput = pendingOutput;
+        double outputEuPerTick = lastOutput.doubleValue() / 20.0D;
         pendingOutput = BigInteger.ZERO;
         hudSampleTicks[hudSampleHead] = tick;
         hudInputEuPerTick[hudSampleHead] = inputEuPerTick;
@@ -921,10 +941,11 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
 
         for (WirelessTarget target : scanResults) {
             long position = target.pos().asLong();
-            WirelessTarget refreshedTarget = createTarget(target.pos());
             WirelessEuNetwork.TargetReference reference = new WirelessEuNetwork.TargetReference(
                     getLevel().dimension().location(), target.pos());
-            if (selectedTargets.contains(reference) && !connections.containsKey(position) && refreshedTarget != null) {
+            if (!selectedTargets.contains(reference) || connections.containsKey(position)) continue;
+            WirelessTarget refreshedTarget = createTarget(target.pos());
+            if (refreshedTarget != null) {
                 connections.put(refreshedTarget.pos().asLong(), refreshedTarget);
             }
         }

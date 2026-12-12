@@ -102,6 +102,12 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
+tasks.register('hudLayoutSelfCheck', JavaExec) {
+    dependsOn testClasses
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.wirelesseu.client.HudLayoutSelfCheck'
+}
+
 tasks.register('broadcasterTextureSelfCheck', JavaExec) {
     dependsOn 'testClasses'
     classpath = sourceSets.test.runtimeClasspath
@@ -110,5 +116,16 @@ tasks.register('broadcasterTextureSelfCheck', JavaExec) {
 }
 
 tasks.named('check') {
-    dependsOn 'broadcasterTextureSelfCheck'
+    dependsOn 'broadcasterTextureSelfCheck', 'hudLayoutSelfCheck'
+}
+
+['client.BroadcasterLayout', 'client.BroadcasterDeviceList', 'client.BroadcasterPowerHistory', 'network.BroadcasterPacket'].each { suite ->
+    def task = tasks.register(suite.tokenize('.').last().uncapitalize() + 'SelfCheck', JavaExec) {
+        dependsOn testClasses
+        classpath = sourceSets.test.runtimeClasspath
+        mainClass = "com.wirelesseu.${suite}SelfCheck"
+        workingDir layout.buildDirectory.dir("self-check/${suite}").get().asFile
+        doFirst { workingDir.mkdirs() }
+    }
+    tasks.named('check') { dependsOn task }
 }
