@@ -1,42 +1,74 @@
 package com.wirelesseu.client;
 
+import com.wirelesseu.machine.TargetKind;
+import com.wirelesseu.machine.WirelessTarget;
+import com.wirelesseu.machine.WirelessRemoteTarget;
 import com.wirelesseu.network.BroadcasterState;
-import com.wirelesseu.network.WirelessEuNetwork;
+import com.wirelesseu.network.WirelessEuNetwork.TargetReference;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.client.Minecraft;
 
-import java.util.HashMap;
-import java.util.Map;
-
-/**
- * Client mirror of the broadcaster snapshots pushed by the server. Keyed by dimension as well as position, because
- * the same coordinates exist in every dimension and the 1.20.1 build keys its cache the same way.
- */
+/** A client has only one open terminal. Never merge deltas from another window. */
 public final class ClientBroadcasterState {
-    private static final Map<String, BroadcasterState> STATES = new HashMap<>();
-    private static final Map<String, WirelessEuNetwork.ConnectionRejection> REJECTIONS = new HashMap<>();
+    private static BroadcasterState current = BroadcasterState.EMPTY;
 
-    private ClientBroadcasterState() {
+    private ClientBroadcasterState() {}
+
+    public static WirelessBroadcasterScreen screen(int id, int dim, BlockPos pos) {
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc.player == null || !(mc.currentScreen instanceof WirelessBroadcasterScreen)) return null;
+        WirelessBroadcasterScreen gui = (WirelessBroadcasterScreen) mc.currentScreen;
+        return gui.matches(id, dim, pos) ? gui : null;
     }
 
-    private static String key(int dimension, BlockPos pos) {
-        return dimension + ":" + pos.toLong();
+    static BroadcasterState get(int dim, BlockPos pos) {
+        return current.dimension == dim && current.pos.equals(pos) ? current : BroadcasterState.EMPTY;
     }
 
-    public static BroadcasterState get(int dimension, BlockPos pos) {
-        BroadcasterState state = STATES.get(key(dimension, pos));
-        return state == null ? BroadcasterState.EMPTY : state;
+    public static void put(BroadcasterState next) {
+        if (screen(next.menuId, next.dimension, next.pos) == null) return;
+        if (!next.full) {
+            BroadcasterState prev = get(next.dimension, next.pos);
+            if (prev.menuId != next.menuId) return;
+            next.scanResults = prev.scanResults;
+            next.connections = prev.connections;
+            next.remoteConnections = prev.remoteConnections;
+            next.connectedTargets = prev.connectedTargets;
+        }
+        current = next;
     }
 
-    public static void put(BroadcasterState state) {
-        STATES.put(key(state.dimension, state.pos), state);
+    static void clear() {
+        current = BroadcasterState.EMPTY;
     }
 
-    public static void putConnectionRejection(int dimension, BlockPos pos,
-                                             WirelessEuNetwork.ConnectionRejection rejection) {
-        REJECTIONS.put(key(dimension, pos), rejection);
-    }
+    static final class TargetView {
+        private final TargetReference reference;
+        private final String name;
+        private final TargetKind kind;
+        private final int tier;
+        private final long amperage;
 
-    public static WirelessEuNetwork.ConnectionRejection takeConnectionRejection(int dimension, BlockPos pos) {
-        return REJECTIONS.remove(key(dimension, pos));
+        TargetView(TargetReference reference, String name, TargetKind kind, int tier, long amperage) {
+            this.reference = reference;
+            this.name = name;
+            this.kind = kind;
+            this.tier = tier;
+            this.amperage = amperage;
+        }
+
+        TargetReference reference() { return reference; }
+        String name() { return name; }
+        TargetKind kind() { return kind; }
+        int tier() { return tier; }
+        long amperage() { return amperage; }
+
+        static TargetView local(int dim, WirelessTarget t) {
+            return new TargetView(new TargetReference(dim, t.pos), t.name, t.kind, t.tier, t.amperage);
+        }
+
+        static TargetView remote(WirelessRemoteTarget t) {
+            return new TargetView(new TargetReference(t.dimension, t.pos), t.name, t.kind, t.tier, t.amperage);
+        }
     }
 }

@@ -90,9 +90,25 @@ tasks.withType(JavaCompile) {
 
 sourceSets.test.compileClasspath += configurations.compileOnly
 
+task hudLayoutSelfCheck(type: JavaExec, dependsOn: testClasses) {
+    classpath = sourceSets.test.runtimeClasspath
+    main = 'com.wirelesseu.client.HudLayoutSelfCheck'
+}
+
+check.dependsOn hudLayoutSelfCheck
+
 task broadcasterRenderSelfCheck(type: JavaExec, dependsOn: testClasses) {
     main = 'com.wirelesseu.client.BroadcasterRenderSelfCheck'
     classpath = sourceSets.test.runtimeClasspath + configurations.compileOnly
     jvmArgs '-Djava.awt.headless=true'
 }
 check.dependsOn broadcasterRenderSelfCheck
+
+['client.BroadcasterLayout', 'client.BroadcasterDeviceList', 'client.BroadcasterPowerHistory', 'network.BroadcasterPacket'].each { name ->
+    def verify = tasks.create(name.tokenize('.').last() + 'SelfCheck', JavaExec) {
+        dependsOn testClasses
+        classpath = sourceSets.test.runtimeClasspath + configurations.compileOnly
+        main = 'com.wirelesseu.' + name + 'SelfCheck'
+    }
+    check.dependsOn verify
+}

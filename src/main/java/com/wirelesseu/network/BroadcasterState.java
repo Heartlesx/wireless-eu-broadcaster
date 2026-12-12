@@ -19,6 +19,10 @@ public final class BroadcasterState {
             Collections.<WirelessEuNetwork.TargetReference>emptySet(),
             Collections.<WirelessEuNetwork.HigherBroadcasterInfo>emptyList());
 
+    public int menuId = -1, tier, scanned, connected;
+    public long sampleTick = -1;
+    public BigInteger outputPerSecond = BigInteger.ZERO;
+    public boolean full;
     public final int dimension;
     public final BlockPos pos;
     public final boolean canConfigure;
@@ -29,11 +33,11 @@ public final class BroadcasterState {
     public final BigInteger fillTimeSeconds;
     public final BigInteger depletionTimeSeconds;
     public final BigInteger connectedLoadEuPerTick;
-    public final List<WirelessTarget> scanResults;
-    public final List<WirelessTarget> connections;
-    public final List<WirelessRemoteTarget> remoteConnections;
-    public final Set<WirelessEuNetwork.TargetReference> connectedTargets;
-    public final List<WirelessEuNetwork.HigherBroadcasterInfo> higherBroadcasters;
+    public List<WirelessTarget> scanResults;
+    public List<WirelessTarget> connections;
+    public List<WirelessRemoteTarget> remoteConnections;
+    public Set<WirelessEuNetwork.TargetReference> connectedTargets;
+    public List<WirelessEuNetwork.HigherBroadcasterInfo> higherBroadcasters;
 
     public BroadcasterState(int dimension, BlockPos pos, boolean canConfigure, BigInteger storedEu,
                             BigInteger capacityEu, long voltage, BigInteger inputEuPerSecond, BigInteger fillTimeSeconds,

@@ -12,7 +12,12 @@ import io.netty.buffer.ByteBuf;
 import net.minecraft.client.Minecraft;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.world.World;
+import com.wirelesseu.hud.HudHistory;
+import com.wirelesseu.client.WirelessBroadcasterScreen;
+import net.minecraft.client.resources.I18n;
+import net.minecraft.network.PacketBuffer;
+import io.netty.buffer.Unpooled;
+import java.util.Collections;
 import net.minecraftforge.fml.common.network.ByteBufUtils;
 import net.minecraftforge.fml.common.network.NetworkRegistry;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
@@ -28,17 +33,13 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Terminal screen channel: the client sends actions, the server answers with a full state snapshot or a rejection.
+ * Terminal channel: periodic state, optional device lists, action feedback and on-demand history.
  * This mirrors the 1.20.1 screen protocol without a menu container payload channel.
  */
 public final class WirelessEuNetwork {
-    /**
-     * Contract version of the payload set on this channel. The 1.20.1 build tracks the same idea as protocol 11;
-     * this line adds the HUD packet, hence 12. FML already refuses a client whose mod version differs from the
-     * server (`@Mod.acceptableRemoteVersions` defaults to an exact match), so the constant documents the payload
-     * revision rather than acting as the gate.
-     */
-    public static final String PROTOCOL_VERSION = "12";
+    // FML checks matching mod versions; this describes the wire format only.
+    public static final String PROTOCOL_VERSION = "13";
+    public static final int MAX_TARGETS = 4096;
 
     private static final SimpleNetworkWrapper CHANNEL =
             NetworkRegistry.INSTANCE.newSimpleChannel(WirelessEuMod.MOD_ID);
@@ -49,7 +50,7 @@ public final class WirelessEuNetwork {
 
     public static void register() {
         CHANNEL.registerMessage(StateHandler.class, StateMessage.class, nextPacketId++, Side.CLIENT);
-        CHANNEL.registerMessage(RejectedHandler.class, RejectedMessage.class, nextPacketId++, Side.CLIENT);
+        CHANNEL.registerMessage(ReplyHandler.class, Reply.class, nextPacketId++, Side.CLIENT);
         CHANNEL.registerMessage(ActionHandler.class, ActionMessage.class, nextPacketId++, Side.SERVER);
         CHANNEL.registerMessage(HudPacket.Handler.class, HudPacket.class, nextPacketId++, Side.CLIENT);
     }
@@ -82,18 +83,52 @@ public final class WirelessEuNetwork {
     }
 
     public static void sendState(EntityPlayerMP player, WirelessEuBroadcasterMachine broadcaster) {
+        if (!(player.openContainer instanceof WirelessEuContainer)) return;
         CHANNEL.sendTo(new StateMessage(broadcaster, player), player);
     }
 
     public static void sendConnectionRejected(EntityPlayerMP player, BlockPos pos, ConnectionRejection rejection) {
-        CHANNEL.sendTo(new RejectedMessage(pos, rejection), player);
+        String key;
+        switch (rejection) {
+            case OUTPUT_FULL: key = "connection_rejected_full"; break;
+            case INCREASE_OUTPUT_LIMIT: key = "connection_rejected_increase"; break;
+            case BROADCASTER_LIMIT: key = "connection_rejected_broadcaster_limit"; break;
+            default: key = "migration_wireless_upgrade_required";
+        }
+        feedback(player, pos, true, "gui.wireless_eu." + key, 0, 0);
     }
 
-    public static void sendAction(BlockPos pos, ServerAction action, List<TargetReference> selectedTargets) {
-        CHANNEL.sendToServer(new ActionMessage(pos, action, selectedTargets));
+    public static void feedback(EntityPlayerMP player, BlockPos pos, boolean error, String key, int n, int total) {
+        Reply reply = new Reply(player, pos);
+        reply.error = error;
+        reply.key = key;
+        reply.n = n;
+        reply.total = total;
+        CHANNEL.sendTo(reply, player);
+    }
+
+    public static boolean sendAction(int id, BlockPos pos, ServerAction action, List<TargetReference> targets) {
+        if (targets.size() > MAX_TARGETS) return false;
+        ActionMessage message = new ActionMessage(id, Minecraft.getMinecraft().player.dimension, pos, action, targets);
+        ByteBuf check = Unpooled.buffer();
+        try {
+            message.toBytes(check);
+            if (check.readableBytes() + 1 > 32767) return false;
+        } finally {
+            check.release();
+        }
+        CHANNEL.sendToServer(message);
+        return true;
+    }
+
+    public static void requestHistory(int id, int dim, BlockPos pos, long after) {
+        ActionMessage message = new ActionMessage(id, dim, pos, ServerAction.HISTORY, Collections.emptyList());
+        message.after = after;
+        CHANNEL.sendToServer(message);
     }
 
     public enum ServerAction {
+        HISTORY,
         SCAN,
         CONNECT_SELECTED,
         DISCONNECT_SELECTED,
@@ -150,26 +185,27 @@ public final class WirelessEuNetwork {
     }
 
     public static final class StateMessage implements IMessage {
-        private BroadcasterState state;
+        BroadcasterState state;
 
         public StateMessage() {
         }
 
         StateMessage(WirelessEuBroadcasterMachine broadcaster, EntityPlayerMP player) {
-            Set<TargetReference> connected = new HashSet<>();
-            for (WirelessTarget target : broadcaster.getConnections()) {
-                connected.add(new TargetReference(broadcaster.getWorld().provider.getDimension(), target.pos));
-            }
-            for (WirelessRemoteTarget target : broadcaster.getRemoteConnections()) {
-                connected.add(new TargetReference(target.dimension, target.pos));
-            }
             this.state = new BroadcasterState(broadcaster.getWorld().provider.getDimension(), broadcaster.getPos(),
                     broadcaster.isOwner(player),
                     broadcaster.getStoredEu(), broadcaster.getCapacityEu(), broadcaster.getVoltage(),
                     broadcaster.getInputPerSecond(), broadcaster.getFillTimeSeconds(),
                     broadcaster.getDepletionTimeSeconds(), broadcaster.getConnectedLoadEuPerTick(),
-                    broadcaster.getScanResults(), broadcaster.getConnections(), broadcaster.getRemoteConnections(),
-                    connected, broadcaster.getHigherBroadcasters(player));
+                    new ArrayList<>(broadcaster.getScanResults()), broadcaster.getConnections(), broadcaster.getRemoteConnections(),
+                    Collections.emptySet(), broadcaster.getHigherBroadcasters(player));
+            state.menuId = player.openContainer.windowId;
+            state.tier = broadcaster.getTierValue();
+            state.outputPerSecond = broadcaster.getLastOutput();
+            HudHistory history = broadcaster.getHudHistory();
+            state.sampleTick = history.count() == 0 ? -1 : history.tick(history.count() - 1);
+            state.scanned = state.scanResults.size();
+            state.connected = state.connections.size() + state.remoteConnections.size();
+            state.full = ((WirelessEuContainer) player.openContainer).updateTargets(state);
         }
 
         @Override
@@ -184,9 +220,10 @@ public final class WirelessEuNetwork {
             BigInteger fillTimeSeconds = new BigInteger(ByteBufUtils.readUTF8String(buf));
             BigInteger depletionTimeSeconds = new BigInteger(ByteBufUtils.readUTF8String(buf));
             BigInteger connectedLoadEuPerTick = new BigInteger(ByteBufUtils.readUTF8String(buf));
-            List<WirelessTarget> scanResults = readTargets(buf);
-            List<WirelessTarget> connections = readTargets(buf);
-            List<WirelessRemoteTarget> remoteConnections = readRemoteTargets(buf);
+            boolean full = buf.readBoolean();
+            List<WirelessTarget> scanResults = full ? readTargets(buf) : Collections.emptyList();
+            List<WirelessTarget> connections = full ? readTargets(buf) : Collections.emptyList();
+            List<WirelessRemoteTarget> remoteConnections = full ? readRemoteTargets(buf) : Collections.emptyList();
             List<HigherBroadcasterInfo> higherBroadcasters = readHigherBroadcasters(buf);
             Set<TargetReference> connectedTargets = new HashSet<>();
             for (WirelessTarget target : connections) {
@@ -198,6 +235,13 @@ public final class WirelessEuNetwork {
             this.state = new BroadcasterState(dimension, pos, canConfigure, storedEu, capacityEu,
                     voltage, inputEuPerSecond, fillTimeSeconds, depletionTimeSeconds, connectedLoadEuPerTick,
                     scanResults, connections, remoteConnections, connectedTargets, higherBroadcasters);
+            state.full = full;
+            state.menuId = buf.readInt();
+            state.tier = buf.readInt();
+            state.sampleTick = buf.readLong();
+            state.outputPerSecond = new BigInteger(ByteBufUtils.readUTF8String(buf));
+            state.scanned = buf.readInt();
+            state.connected = buf.readInt();
         }
 
         @Override
@@ -212,10 +256,23 @@ public final class WirelessEuNetwork {
             ByteBufUtils.writeUTF8String(buf, state.fillTimeSeconds.toString());
             ByteBufUtils.writeUTF8String(buf, state.depletionTimeSeconds.toString());
             ByteBufUtils.writeUTF8String(buf, state.connectedLoadEuPerTick.toString());
-            writeTargets(buf, state.scanResults);
-            writeTargets(buf, state.connections);
-            writeRemoteTargets(buf, state.remoteConnections);
-            writeHigherBroadcasters(buf, state.higherBroadcasters);
+            buf.writeBoolean(state.full);
+            if (state.full) {
+                writeTargets(buf, limited(state.scanResults, MAX_TARGETS));
+                writeTargets(buf, limited(state.connections, MAX_TARGETS));
+                writeRemoteTargets(buf, limited(state.remoteConnections, MAX_TARGETS));
+            }
+            writeHigherBroadcasters(buf, limited(state.higherBroadcasters, 64));
+            buf.writeInt(state.menuId);
+            buf.writeInt(state.tier);
+            buf.writeLong(state.sampleTick);
+            ByteBufUtils.writeUTF8String(buf, state.outputPerSecond.toString());
+            buf.writeInt(state.scanned);
+            buf.writeInt(state.connected);
+        }
+
+        private static <T> List<T> limited(List<T> values, int max) {
+            return values.size() > max ? values.subList(0, max) : values;
         }
 
         private static void writeTargets(ByteBuf buf, List<WirelessTarget> targets) {
@@ -315,85 +372,121 @@ public final class WirelessEuNetwork {
         }
     }
 
-    public static final class RejectedMessage implements IMessage {
-        private BlockPos pos;
-        private ConnectionRejection rejection;
+    public static final class Reading {
+        public final long tick;
+        public final double input, output;
 
-        public RejectedMessage() {
+        Reading(long tick, double input, double output) {
+            this.tick = tick;
+            this.input = input;
+            this.output = output;
         }
+    }
 
-        RejectedMessage(BlockPos pos, ConnectionRejection rejection) {
+    public static final class Reply implements IMessage {
+        int id, dim, n, total;
+        BlockPos pos;
+        String key = "";
+        boolean error;
+        final List<Reading> points = new ArrayList<>();
+
+        public Reply() {}
+
+        Reply(EntityPlayerMP player, BlockPos pos) {
+            id = player.openContainer.windowId;
+            dim = player.dimension;
             this.pos = pos;
-            this.rejection = rejection;
         }
 
         @Override
         public void fromBytes(ByteBuf buf) {
-            this.pos = BlockPos.fromLong(buf.readLong());
-            int ordinal = Math.max(0, Math.min(ConnectionRejection.values().length - 1, buf.readInt()));
-            this.rejection = ConnectionRejection.values()[ordinal];
+            id = buf.readInt();
+            dim = buf.readInt();
+            pos = BlockPos.fromLong(buf.readLong());
+            key = ByteBufUtils.readUTF8String(buf);
+            if (key.isEmpty()) {
+                int count = buf.readUnsignedShort();
+                if (count > 300) throw new IllegalArgumentException("history length");
+                for (int i = 0; i < count; i++) points.add(new Reading(buf.readLong(), buf.readDouble(), buf.readDouble()));
+            } else {
+                error = buf.readBoolean();
+                n = buf.readInt();
+                total = buf.readInt();
+            }
         }
 
         @Override
         public void toBytes(ByteBuf buf) {
-            buf.writeLong(pos.toLong());
-            buf.writeInt(rejection.ordinal());
+            buf.writeInt(id).writeInt(dim).writeLong(pos.toLong());
+            ByteBufUtils.writeUTF8String(buf, key);
+            if (key.isEmpty()) {
+                buf.writeShort(points.size());
+                for (Reading p : points) buf.writeLong(p.tick).writeDouble(p.input).writeDouble(p.output);
+            } else buf.writeBoolean(error).writeInt(n).writeInt(total);
         }
     }
 
-    public static final class RejectedHandler implements IMessageHandler<RejectedMessage, IMessage> {
+    public static final class ReplyHandler implements IMessageHandler<Reply, IMessage> {
         @Override
-        public IMessage onMessage(final RejectedMessage message, MessageContext ctx) {
-            if (ctx.side == Side.CLIENT) {
-                final BlockPos pos = message.pos;
-                final ConnectionRejection rejection = message.rejection;
-                Minecraft.getMinecraft().addScheduledTask(new Runnable() {
-                    @Override
-                    public void run() {
-                        World world = Minecraft.getMinecraft().world;
-                        ClientBroadcasterState.putConnectionRejection(
-                                world == null ? 0 : world.provider.getDimension(), pos, rejection);
-                    }
-                });
-            }
+        public IMessage onMessage(Reply reply, MessageContext ctx) {
+            Minecraft.getMinecraft().addScheduledTask(() -> {
+                WirelessBroadcasterScreen gui = ClientBroadcasterState.screen(reply.id, reply.dim, reply.pos);
+                if (gui == null) return;
+                if (reply.key.isEmpty()) gui.history(reply.points);
+                else gui.result(reply.error, I18n.format(reply.key, reply.n, reply.total));
+            });
             return null;
         }
     }
 
     public static final class ActionMessage implements IMessage {
-        private BlockPos pos;
-        private ServerAction action;
-        private List<TargetReference> selectedTargets;
+        int id, dim;
+        long after;
+        BlockPos pos;
+        ServerAction action;
+        List<TargetReference> selectedTargets;
 
-        public ActionMessage() {
-        }
+        public ActionMessage() {}
 
-        ActionMessage(BlockPos pos, ServerAction action, List<TargetReference> selectedTargets) {
+        ActionMessage(int id, int dim, BlockPos pos, ServerAction action, List<TargetReference> targets) {
+            this.id = id;
+            this.dim = dim;
             this.pos = pos;
             this.action = action;
-            this.selectedTargets = selectedTargets;
+            this.selectedTargets = new ArrayList<>(targets);
         }
+
+        private static int encode(int n) { return (n << 1) ^ (n >> 31); }
+        private static int decode(int n) { return (n >>> 1) ^ -(n & 1); }
 
         @Override
         public void fromBytes(ByteBuf buf) {
-            this.pos = BlockPos.fromLong(buf.readLong());
-            int ordinal = Math.max(0, Math.min(ServerAction.values().length - 1, buf.readInt()));
-            this.action = ServerAction.values()[ordinal];
-            int count = Math.min(4096, buf.readInt());
-            this.selectedTargets = new ArrayList<>(count);
-            for (int index = 0; index < count; index++) {
-                this.selectedTargets.add(new TargetReference(buf.readInt(), BlockPos.fromLong(buf.readLong())));
+            PacketBuffer in = new PacketBuffer(buf);
+            id = in.readInt();
+            dim = in.readInt();
+            pos = BlockPos.fromLong(in.readLong());
+            action = ServerAction.values()[in.readUnsignedByte()];
+            after = in.readLong();
+            int count = in.readUnsignedShort();
+            if (count > MAX_TARGETS) throw new IllegalArgumentException("target count");
+            selectedTargets = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) {
+                int dimension = decode(in.readVarInt());
+                selectedTargets.add(new TargetReference(dimension, pos.add(decode(in.readVarInt()),
+                        decode(in.readVarInt()), decode(in.readVarInt()))));
             }
         }
 
         @Override
         public void toBytes(ByteBuf buf) {
-            buf.writeLong(pos.toLong());
-            buf.writeInt(action.ordinal());
-            buf.writeInt(selectedTargets.size());
-            for (TargetReference reference : selectedTargets) {
-                buf.writeInt(reference.dimension);
-                buf.writeLong(reference.pos.toLong());
+            PacketBuffer out = new PacketBuffer(buf);
+            out.writeInt(id).writeInt(dim).writeLong(pos.toLong()).writeByte(action.ordinal()).writeLong(after)
+                    .writeShort(selectedTargets.size());
+            for (TargetReference ref : selectedTargets) {
+                out.writeVarInt(encode(ref.dimension));
+                out.writeVarInt(encode(ref.pos.getX() - pos.getX()));
+                out.writeVarInt(encode(ref.pos.getY() - pos.getY()));
+                out.writeVarInt(encode(ref.pos.getZ() - pos.getZ()));
             }
         }
     }
@@ -411,7 +504,8 @@ public final class WirelessEuNetwork {
             player.getServerWorld().addScheduledTask(new Runnable() {
                 @Override
                 public void run() {
-                    if (!(player.openContainer instanceof WirelessEuContainer)) {
+                    if (!(player.openContainer instanceof WirelessEuContainer) || player.dimension != message.dim
+                            || player.openContainer.windowId != message.id || !player.openContainer.canInteractWith(player)) {
                         return;
                     }
                     if (!((WirelessEuContainer) player.openContainer).getPos().equals(pos)) {
@@ -419,6 +513,15 @@ public final class WirelessEuNetwork {
                     }
                     WirelessEuBroadcasterMachine machine = WirelessEuMachines.getMachine(player.world, pos);
                     if (machine == null) {
+                        return;
+                    }
+                    if (action == ServerAction.HISTORY) {
+                        Reply reply = new Reply(player, pos);
+                        HudHistory h = machine.getHudHistory();
+                        for (int i = 0; i < h.count(); i++) {
+                            if (h.tick(i) > message.after) reply.points.add(new Reading(h.tick(i), h.input(i), h.output(i)));
+                        }
+                        CHANNEL.sendTo(reply, player);
                         return;
                     }
                     machine.handleAction(player, action, selectedTargets);

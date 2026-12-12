@@ -92,6 +92,7 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
     private List<WirelessTarget> scanResults = new ArrayList<>();
     private int roundRobinIndex;
     private BigInteger inputSample = BigInteger.ZERO;
+    private BigInteger lastOutput = BigInteger.ZERO;
     private BigInteger inputPerSecond = BigInteger.ZERO;
     private long lastInputSampleTick = -1L;
     private BigInteger lastEnergySample = BigInteger.valueOf(-1L);
@@ -230,8 +231,8 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
         if (getOffsetTimer() % 20L == 0L) {
             updateInputRate();
             validateConnections();
-            syncOpenTerminals();
             pushHudSample();
+            syncOpenTerminals();
         }
     }
 
@@ -392,6 +393,7 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
     /** Rolls one HUD history sample and pushes it to the players currently watching this broadcaster. */
     private void pushHudSample() {
         double inputEuPerTick = inputPerSecond.doubleValue() / 20.0D;
+        lastOutput = pendingOutput;
         double outputEuPerTick = pendingOutput.doubleValue() / 20.0D;
         pendingOutput = BigInteger.ZERO;
         long tick = getOffsetTimer();
@@ -417,6 +419,8 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
     public void removeHudViewer(EntityPlayerMP player) {
         hudViewers.remove(player.getUniqueID());
     }
+
+    public BigInteger getLastOutput() { return lastOutput; }
 
     public HudHistory getHudHistory() {
         return hudHistory;
@@ -712,9 +716,11 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
             sendStateTo(player);
             return;
         }
+        int before = connections.size() + remoteConnections.size();
         switch (action) {
             case SCAN:
                 scanTargets();
+                WirelessEuNetwork.feedback(player, getPos(), false, "gui.wireless_eu.scanned", scanResults.size(), 0);
                 break;
             case CONNECT_SELECTED:
                 if (!selectedTargets.isEmpty()) {
@@ -724,15 +730,20 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
                                 WirelessEuNetwork.ConnectionRejection.BROADCASTER_LIMIT);
                         sendConflictingBroadcasterMessage(player, conflictingBroadcaster);
                     } else {
-                        WirelessEuNetwork.ConnectionRejection rejection = connectTargets(selectedTargets);
+                        WirelessEuNetwork.ConnectionRejection rejection = connectTargets(new java.util.HashSet<>(selectedTargets));
                         if (rejection != null) {
                             WirelessEuNetwork.sendConnectionRejected(player, getPos(), rejection);
+                        } else {
+                            int n = connections.size() + remoteConnections.size() - before;
+                            WirelessEuNetwork.feedback(player, getPos(), n == 0, "gui.wireless_eu.connected_count", n, selectedTargets.size());
                         }
                     }
                 }
                 break;
             case DISCONNECT_SELECTED:
                 disconnectTargets(selectedTargets);
+                int n = before - connections.size() - remoteConnections.size();
+                WirelessEuNetwork.feedback(player, getPos(), n == 0, "gui.wireless_eu.disconnected_count", n, selectedTargets.size());
                 break;
             case MIGRATE_TO_HIGHER:
                 migrateToHigherBroadcaster(player, selectedTargets);
@@ -902,11 +913,11 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
             }
         }
         if (destination == null) {
-            player.sendMessage(new TextComponentTranslation("chat.wireless_eu.migration_not_found"));
+            WirelessEuNetwork.feedback(player, getPos(), true, "chat.wireless_eu.migration_not_found", 0, 0);
             return;
         }
         if (!destination.isOwner(player)) {
-            player.sendMessage(new TextComponentTranslation("chat.wireless_eu.migration_owner"));
+            WirelessEuNetwork.feedback(player, getPos(), true, "chat.wireless_eu.migration_owner", 0, 0);
             return;
         }
         if (crossDimensionUnlocked && !destination.crossDimensionUnlocked) {
@@ -916,7 +927,7 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
         }
         BigInteger stored = getStoredEu();
         if (stored.compareTo(destination.getCapacityEu().subtract(destination.getStoredEu())) > 0) {
-            player.sendMessage(new TextComponentTranslation("chat.wireless_eu.migration_capacity"));
+            WirelessEuNetwork.feedback(player, getPos(), true, "chat.wireless_eu.migration_capacity", 0, 0);
             return;
         }
         destination.connections.putAll(connections);
@@ -933,7 +944,7 @@ public final class WirelessEuBroadcasterMachine extends MetaTileEntityBatteryBuf
         crossDimensionUnlocked = false;
         markDirty();
         destination.markDirty();
-        player.sendMessage(new TextComponentTranslation("chat.wireless_eu.migration_success"));
+        WirelessEuNetwork.feedback(player, getPos(), false, "chat.wireless_eu.migration_success", 0, 0);
     }
 
     private void sendTargetLocation(EntityPlayerMP player,

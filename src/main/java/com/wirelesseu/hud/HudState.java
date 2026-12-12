@@ -1,5 +1,6 @@
 package com.wirelesseu.hud;
 
+import com.wirelesseu.client.WirelessEuHudOverlay;
 import com.wirelesseu.network.HudPacket;
 import net.minecraft.util.math.BlockPos;
 
@@ -29,6 +30,7 @@ public final class HudState {
             return;
         }
         if (packet.mode() == HudPacket.SNAPSHOT) {
+            WirelessEuHudOverlay.onSnapshot();
             open = true;
             pos = packet.pos();
             head = 0;

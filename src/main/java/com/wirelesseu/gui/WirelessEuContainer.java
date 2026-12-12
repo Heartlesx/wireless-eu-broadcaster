@@ -1,6 +1,7 @@
 package com.wirelesseu.gui;
 
 import com.wirelesseu.machine.WirelessEuMachines;
+import com.wirelesseu.network.BroadcasterState;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.inventory.Container;
 import net.minecraft.util.math.BlockPos;
@@ -11,6 +12,17 @@ import net.minecraft.util.math.BlockPos;
  */
 public final class WirelessEuContainer extends Container {
     private final BlockPos pos;
+
+    private BroadcasterState previous;
+
+    public boolean updateTargets(BroadcasterState next) {
+        // Machine target objects are immutable. The lists here are snapshots, not live map views.
+        if (previous != null && previous.scanResults.equals(next.scanResults)
+                && previous.connections.equals(next.connections)
+                && previous.remoteConnections.equals(next.remoteConnections)) return false;
+        previous = next;
+        return true;
+    }
 
     public WirelessEuContainer(BlockPos pos) {
         this.pos = pos;

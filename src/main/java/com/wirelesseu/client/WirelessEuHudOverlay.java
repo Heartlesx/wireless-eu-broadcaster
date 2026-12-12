@@ -2,6 +2,8 @@ package com.wirelesseu.client;
 
 import com.wirelesseu.hud.HudState;
 import com.wirelesseu.machine.WirelessEuBroadcasterMachine;
+import net.minecraft.client.renderer.GlStateManager;
+import net.minecraft.util.ResourceLocation;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.GuiChat;
@@ -21,20 +23,15 @@ import java.math.BigDecimal;
  * of chat while the player can still use the cursor. Every other screen hides it.
  */
 public final class WirelessEuHudOverlay {
-    private static final int PANEL_WIDTH = 200;
-    private static final int PANEL_HEIGHT = 132;
-    private static final int COLOR_PANEL = 0xE0101010;
-    private static final int COLOR_BORDER = 0xFF3A3A3A;
-    private static final int COLOR_SEPARATOR = 0xFF2A2A2A;
-    private static final int COLOR_CHART = 0xFF0B0B0B;
-    private static final int COLOR_BASELINE = 0xFF333333;
-    private static final int COLOR_TITLE = 0xE0E0E0;
-    private static final int COLOR_DIM = 0x8A8A8A;
-    private static final int COLOR_VALUE = 0xFFFFFF;
-    private static final int COLOR_INPUT = 0xFF7ED099;
-    private static final int COLOR_OUTPUT = 0xFFE07070;
-    private static final int COLOR_INPUT_CHIP = 0xFF5A9E7A;
-    private static final int COLOR_OUTPUT_CHIP = 0xFFB05A5A;
+    private static final ResourceLocation BACKGROUND = new ResourceLocation("wireless_eu", "textures/gui/hud_background.png");
+    static final ResourceLocation DIGITS = new ResourceLocation("wireless_eu", "textures/gui/hud_digits.png");
+    private static final int[] GRID_ROWS = {20, 56, 79, 94, 110};
+    private static final int COLOR_SEPARATOR = 0x28C0DCDC;
+    private static final int COLOR_TITLE = 0xFFE3EBE7;
+    private static final int COLOR_DIM = 0xFFC1D0D1;
+    private static final int COLOR_VALUE = 0xFFEFF8FF;
+    private static final int COLOR_INPUT = 0xFF64EFDC;
+    private static final int COLOR_OUTPUT = 0xFFFFB969;
 
     private static int panelX = -1;
     private static int panelY = -1;
@@ -72,10 +69,25 @@ public final class WirelessEuHudOverlay {
     private static void draw(Minecraft minecraft, int screenWidth, int screenHeight) {
         loadPosition();
         if (dragging) {
-            panelX = clamp((int) cursorGuiX(minecraft) - dragOffsetX, screenWidth - PANEL_WIDTH);
-            panelY = clamp((int) cursorGuiY(minecraft) - dragOffsetY, screenHeight - PANEL_HEIGHT);
+            panelX = Math.max(0, (int) cursorGuiX(minecraft) - dragOffsetX);
+            panelY = Math.max(0, (int) cursorGuiY(minecraft) - dragOffsetY);
         }
-        drawPanel(minecraft, panelXAt(screenWidth), panelYAt(screenHeight));
+        HudLayout layout = new HudLayout(screenWidth, screenHeight, WirelessEuClientConfig.scale(), panelX, panelY);
+        if (dragging) {
+            panelX = layout.x;
+            panelY = layout.y;
+        }
+        boolean blend = org.lwjgl.opengl.GL11.glIsEnabled(org.lwjgl.opengl.GL11.GL_BLEND);
+        try {
+            drawPanel(minecraft, layout);
+        } finally {
+            GlStateManager.color(1F, 1F, 1F, 1F);
+            if (blend) {
+                GlStateManager.enableBlend();
+            } else {
+                GlStateManager.disableBlend();
+            }
+        }
     }
 
     private static int scaledWidth(Minecraft minecraft) {
@@ -98,74 +110,133 @@ public final class WirelessEuHudOverlay {
                 - Mouse.getY() * (double) resolution.getScaledHeight() / (double) minecraft.displayHeight - 1.0D;
     }
 
-    private static void drawPanel(Minecraft minecraft, int x, int y) {
-        fill(x, y, x + PANEL_WIDTH, y + PANEL_HEIGHT, COLOR_PANEL);
-        frame(x, y, x + PANEL_WIDTH, y + PANEL_HEIGHT, COLOR_BORDER);
-
-        String title = I18n.format("gui.wireless_eu.hud_title");
-        text(minecraft, title, x + 6, y + 6, COLOR_TITLE);
+    private static void drawPanel(Minecraft minecraft, HudLayout h) {
+        int x = h.x;
+        int y = h.y;
+        texture(minecraft, BACKGROUND, x, y, h.width, h.height, 0, 200, 132, 200, 0xFFFFFFFF,
+                WirelessEuClientConfig.backgroundOpacity() / 100F);
         int minutes = WirelessEuClientConfig.windowMinutes();
-        String window = I18n.format("gui.wireless_eu.hud_window", minutes);
-        text(minecraft, window, x + PANEL_WIDTH - 6 - width(minecraft, window), y + 6, COLOR_DIM);
-        fill(x + 6, y + 18, x + PANEL_WIDTH - 6, y + 19, COLOR_SEPARATOR);
+        for (int i = 0; i < 3; i++) {
+            int barX = x + h.signalLeft(i);
+            fill(barX, y + h.px(12 - i * 2), barX + h.signalWidth(), y + h.px(15), COLOR_INPUT);
+        }
+        label(minecraft, h, tr("title"), 20, 7, 88, COLOR_TITLE, false);
+        label(minecraft, h, tr("window", minutes), 110, 7, 82, COLOR_DIM, true);
+        int left = x + h.px(8);
+        int right = x + h.px(192);
+        int top = y + h.px(65);
+        int bottom = y + h.px(109);
+        for (int row : GRID_ROWS) {
+            int gridY = y + h.px(row);
+            fill(left, gridY, right, gridY + 1, COLOR_SEPARATOR);
+        }
+        fill(x + h.px(100), y + h.px(26), x + h.px(100) + 1, y + h.px(52), COLOR_SEPARATOR);
 
         boolean online = HudState.isOnline();
         int total = HudState.sampleCount();
         int visible = Math.min(total, minutes * 60);
         boolean hasData = online && visible > 0;
-        String averageLabel = I18n.format("gui.wireless_eu.hud_avg");
-
-        double inputNow = hasData ? HudState.input(total - 1) : 0.0D;
-        double outputNow = hasData ? HudState.output(total - 1) : 0.0D;
-
-        fill(x + 6, y + 23, x + 10, y + 27, COLOR_INPUT_CHIP);
-        text(minecraft, I18n.format("gui.wireless_eu.hud_in"), x + 13, y + 22, COLOR_DIM);
-        text(minecraft, hasData ? formatRate(inputNow) : "--", x + 34, y + 22, COLOR_VALUE);
-        text(minecraft, formatAverage(averageLabel, hasData, average(true, total, visible)),
-                x + 92, y + 22, COLOR_DIM);
-
-        fill(x + 6, y + 35, x + 10, y + 39, COLOR_OUTPUT_CHIP);
-        text(minecraft, I18n.format("gui.wireless_eu.hud_out"), x + 13, y + 34, COLOR_DIM);
-        text(minecraft, hasData ? formatRate(outputNow) : "--", x + 34, y + 34, COLOR_VALUE);
-        text(minecraft, formatAverage(averageLabel, hasData, average(false, total, visible)),
-                x + 92, y + 34, COLOR_DIM);
-
-        int chartX = x + 6;
-        int chartY = y + 46;
-        int chartWidth = PANEL_WIDTH - 12;
-        int chartHeight = 64;
-        fill(chartX, chartY, chartX + chartWidth, chartY + chartHeight, COLOR_CHART);
-        frame(chartX, chartY, chartX + chartWidth, chartY + chartHeight, COLOR_BORDER);
-        int left = chartX + 2;
-        int right = chartX + chartWidth - 2;
-        int top = chartY + 16;
-        int bottom = chartY + chartHeight - 4;
-        fill(left, bottom, right, bottom + 1, COLOR_BASELINE);
-
+        double input = hasData ? HudState.input(total - 1) : 0;
+        double output = hasData ? HudState.output(total - 1) : 0;
+        reading(minecraft, h, 8, tr("in"), COLOR_INPUT, hasData, input, average(true, total, visible));
+        reading(minecraft, h, 108, tr("out"), COLOR_OUTPUT, hasData, output, average(false, total, visible));
         if (!online) {
-            String offline = I18n.format("gui.wireless_eu.hud_offline");
-            text(minecraft, offline, chartX + (chartWidth - width(minecraft, offline)) / 2,
-                    chartY + (chartHeight - 8) / 2, COLOR_DIM);
+            label(minecraft, h, tr("offline"), 8, 82, 184, COLOR_DIM, false);
         } else if (visible > 0) {
-            drawChart(minecraft, chartX, chartY, left, right, top, bottom, total, visible);
+            drawChart(minecraft, h, left, right, top, bottom, total, visible);
         }
 
-        text(minecraft, I18n.format("gui.wireless_eu.hud_total"), x + 6, y + 116, COLOR_DIM);
-        String totalText = online
-                ? WirelessEuBroadcasterMachine.formatCompactEu(HudState.storedEu()) + " / "
-                + WirelessEuBroadcasterMachine.formatCompactEu(HudState.capacityEu())
-                : "-- / --";
-        text(minecraft, totalText, x + 42, y + 116, COLOR_VALUE);
+        double net = HudLayout.net(hasData, input, output);
+        String sign = net > 0 ? "+" : net < 0 ? "-" : "";
+        String rate = hasData ? sign + formatRate(Math.abs(net)) : "--";
+        label(minecraft, h, tr("net") + " " + rate, 8, 117, 86,
+                net > 0 ? COLOR_INPUT : net < 0 ? COLOR_OUTPUT : COLOR_DIM, false);
+        String stored = online ? WirelessEuBroadcasterMachine.formatCompactEu(HudState.storedEu()) + " / "
+                + WirelessEuBroadcasterMachine.formatCompactEu(HudState.capacityEu()) : "-- / --";
+        label(minecraft, h, stored, 97, 117, 95, COLOR_VALUE, true);
     }
 
-    private static void drawChart(Minecraft minecraft, int chartX, int chartY, int left, int right,
+    private static String tr(String key, Object... args) {
+        return I18n.format("gui.wireless_eu.hud_" + key, args);
+    }
+
+    private static void reading(Minecraft minecraft, HudLayout h, int start, String name, int color,
+                                boolean hasData, double now, double mean) {
+        label(minecraft, h, name, start, 32, 19, color, false);
+        String value = hasData ? formatRate(now) : "--";
+        int count = 0;
+        int units = 0;
+        while (count < value.length()) {
+            char ch = value.charAt(count);
+            if (ch != '.' && (ch < '0' || ch > '9')) break;
+            units += ch == '.' ? 4 : 9;
+            count++;
+        }
+        int origin = start + 21;
+        int x = h.x + h.px(origin);
+        int suffix = origin;
+        if (count > 0) {
+            float factor = Math.min(1F, 41F / units);
+            int height = Math.max(1, Math.round(h.px(14) * factor));
+            int offset = 0;
+            for (int i = 0; i < count; i++) {
+                char ch = value.charAt(i);
+                int index = ch == '.' ? 10 : ch - '0';
+                int next = offset + (index == 10 ? 4 : 9);
+                int pos = Math.round(offset * factor * h.scale);
+                int width = Math.round(next * factor * h.scale) - pos;
+                texture(minecraft, DIGITS, x + pos, h.y + h.px(42) - height, Math.max(1, width), height,
+                        index * 128, index == 10 ? 56 : 128, 192, 1408, color, 1F);
+                offset = next;
+            }
+            suffix += Math.round(units * factor) + 1;
+        }
+        label(minecraft, h, value.substring(count), suffix, 33, start + 84 - suffix, color, false);
+        label(minecraft, h, tr("avg") + " " + (hasData ? formatRate(mean) : "--"), origin, 45, 63, COLOR_DIM, false);
+    }
+
+    private static void label(Minecraft minecraft, HudLayout h, String value, int left, int top, int limit,
+                              int color, boolean alignRight) {
+        int width = minecraft.fontRenderer.getStringWidth(value);
+        float scale = Math.min(h.scale, (float) h.px(limit) / Math.max(1, width));
+        int x = h.x + (alignRight ? h.px(left + limit) - Math.round(width * scale) : h.px(left));
+        int y = h.y + h.px(top);
+        GlStateManager.pushMatrix();
+        try {
+            GlStateManager.translate((float) x, (float) y, 0F);
+            GlStateManager.scale(scale, scale, 1F);
+            minecraft.fontRenderer.drawString(value, 0, 0, color);
+        } finally {
+            GlStateManager.popMatrix();
+        }
+    }
+
+    static void texture(Minecraft minecraft, ResourceLocation image, int x, int y, int width, int height,
+                                int u, int sourceWidth, int sourceHeight, int atlasWidth, int color, float alpha) {
+        float red = ((color >> 16) & 255) / 255F;
+        float green = ((color >> 8) & 255) / 255F;
+        float blue = (color & 255) / 255F;
+        minecraft.getTextureManager().bindTexture(image);
+        GlStateManager.enableBlend();
+        GlStateManager.tryBlendFuncSeparate(770, 771, 1, 0);
+        // The legacy GUI alpha test rejects alpha <= 0.1.
+        GlStateManager.color(red, green, blue, Math.max(alpha, 26F / 255F));
+        try {
+            Gui.drawScaledCustomSizeModalRect(x, y, u, 0, sourceWidth, sourceHeight, width, height, atlasWidth, sourceHeight);
+        } finally {
+            GlStateManager.color(1F, 1F, 1F, 1F);
+            GlStateManager.disableBlend();
+        }
+    }
+
+    private static void drawChart(Minecraft minecraft, HudLayout h, int left, int right,
                                   int top, int bottom, int total, int visible) {
         double peak = 0.0D;
         for (int index = total - visible; index < total; index++) {
             peak = Math.max(peak, Math.max(HudState.input(index), HudState.output(index)));
         }
         double ceiling = niceCeiling(peak);
-        text(minecraft, formatRate(ceiling), chartX + 4, chartY + 3, COLOR_DIM);
+        label(minecraft, h, formatRate(ceiling), 8, 58, 90, COLOR_DIM, false);
 
         int plotWidth = Math.max(1, right - left - 1);
         int columns = plotWidth + 1;
@@ -180,7 +251,12 @@ public final class WirelessEuHudOverlay {
         for (int offset = 0; offset < visible; offset++) {
             int index = start + offset;
             int column = visible <= 1 ? 0 : (int) Math.round((double) offset * plotWidth / (visible - 1));
-            if (columnCount[column] == 0) {
+            // A gap can fall inside a single column at lower zoom. Keep only its newest segment.
+            long delta = HudState.tick(index) - columnLastTick[column];
+            if (columnCount[column] == 0 || delta <= 0 || delta > 40) {
+                columnCount[column] = 0;
+                columnInput[column] = 0;
+                columnOutput[column] = 0;
                 columnFirstTick[column] = HudState.tick(index);
             }
             columnLastTick[column] = HudState.tick(index);
@@ -209,6 +285,11 @@ public final class WirelessEuHudOverlay {
             previousColumn = column;
             previousInputY = inputY;
             previousOutputY = outputY;
+        }
+        if (previousColumn >= 0) {
+            int x = left + previousColumn;
+            fill(x - 1, previousInputY - 1, x + 2, previousInputY + 2, COLOR_INPUT);
+            fill(x - 1, previousOutputY - 1, x + 2, previousOutputY + 2, COLOR_OUTPUT);
         }
     }
 
@@ -244,28 +325,13 @@ public final class WirelessEuHudOverlay {
         Gui.drawRect(left, top, right, bottom, color);
     }
 
-    private static void frame(int left, int top, int right, int bottom, int color) {
-        fill(left, top, right, top + 1, color);
-        fill(left, bottom - 1, right, bottom, color);
-        fill(left, top, left + 1, bottom, color);
-        fill(right - 1, top, right, bottom, color);
-    }
-
-    private static void text(Minecraft minecraft, String value, int x, int y, int color) {
-        minecraft.fontRenderer.drawString(value, x, y, color);
-    }
-
-    private static int width(Minecraft minecraft, String value) {
-        return minecraft.fontRenderer.getStringWidth(value);
-    }
-
-    private static String formatAverage(String label, boolean hasData, double value) {
-        return "(" + label + " " + (hasData ? formatRate(value) : "--") + ")";
-    }
-
     private static String formatRate(double euPerTick) {
         if (euPerTick <= 0.0D) {
             return "0/t";
+        }
+        if (euPerTick < 1000.0D) {
+            return BigDecimal.valueOf(euPerTick).setScale(2, java.math.RoundingMode.HALF_UP)
+                    .stripTrailingZeros().toPlainString() + "/t";
         }
         return WirelessEuBroadcasterMachine.formatCompactEu(
                 BigDecimal.valueOf(euPerTick).toBigInteger()) + "/t";
@@ -291,6 +357,12 @@ public final class WirelessEuHudOverlay {
         return Math.ceil(value / step) * step;
     }
 
+    public static void onSnapshot() {
+        dragging = false;
+        WirelessEuClientConfig.reload();
+        positionLoaded = false;
+    }
+
     private static void loadPosition() {
         if (positionLoaded) {
             return;
@@ -300,35 +372,22 @@ public final class WirelessEuHudOverlay {
         positionLoaded = true;
     }
 
-    /** The saved position stays authoritative; a transiently small window only changes where it is drawn. */
-    private static int panelXAt(int screenWidth) {
-        int configured = panelX < 0 ? screenWidth - PANEL_WIDTH - 10 : panelX;
-        return clamp(configured, screenWidth - PANEL_WIDTH);
-    }
-
-    private static int panelYAt(int screenHeight) {
-        int configured = panelY < 0 ? (int) (screenHeight * 0.45F) : panelY;
-        return clamp(configured, screenHeight - PANEL_HEIGHT);
-    }
-
-    private static int clamp(int value, int max) {
-        return Math.max(0, Math.min(value, Math.max(0, max)));
-    }
-
     static boolean beginDrag(double mouseX, double mouseY) {
         if (!HudState.isOpen()) {
             return false;
         }
         Minecraft minecraft = Minecraft.getMinecraft();
-        int x = panelXAt(scaledWidth(minecraft));
-        int y = panelYAt(scaledHeight(minecraft));
-        if (mouseX < x || mouseX > x + PANEL_WIDTH
-                || mouseY < y || mouseY > y + PANEL_HEIGHT) {
+        loadPosition();
+        HudLayout layout = new HudLayout(scaledWidth(minecraft), scaledHeight(minecraft),
+                WirelessEuClientConfig.scale(), panelX, panelY);
+        if (!layout.contains(mouseX, mouseY)) {
             return false;
         }
+        panelX = layout.x;
+        panelY = layout.y;
         dragging = true;
-        dragOffsetX = (int) mouseX - x;
-        dragOffsetY = (int) mouseY - y;
+        dragOffsetX = (int) mouseX - layout.x;
+        dragOffsetY = (int) mouseY - layout.y;
         return true;
     }
 
@@ -341,6 +400,10 @@ public final class WirelessEuHudOverlay {
             return;
         }
         dragging = false;
+        // Merge a drag into the latest disk settings, not an old in-memory copy.
+        if (!WirelessEuClientConfig.reload()) {
+            return;
+        }
         WirelessEuClientConfig.setHudPosition(panelX, panelY);
     }
 }
