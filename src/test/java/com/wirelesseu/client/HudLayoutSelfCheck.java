@@ -2,16 +2,26 @@ package com.wirelesseu.client;
 
 public final class HudLayoutSelfCheck {
     public static void main(String[] args) throws java.io.IOException {
-        checkTexture("hud_background", 200, 132);
+        checkTexture("broadcaster_panel", 720, 534);
         checkTexture("hud_digits", 1408, 192);
         for (int scale = 75; scale <= 150; scale++) {
             HudLayout layout = new HudLayout(427, 241, scale, 999, 999);
-            int barWidth = layout.signalWidth();
-            int gap = layout.signalLeft(1) - layout.signalLeft(0) - barWidth;
-            check(barWidth >= 1 && gap >= 1);
-            check(layout.signalLeft(2) - layout.signalLeft(1) == barWidth + gap);
-            check(layout.signalLeft(2) + barWidth < layout.px(20));
-            check(layout.px(12) < layout.px(15) && layout.px(10) < layout.px(12) && layout.px(8) < layout.px(10));
+            check(layout.px(HudLayout.LEFT) == layout.px(8));
+            check(layout.px(HudLayout.LEFT + 100) < layout.px(110));
+            for (int start : new int[] {HudLayout.LEFT, 108}) {
+                int origin = start + 21;
+                int end = start + 84;
+                for (int units : new int[] {0, 9, 31, 40, 49, 94}) {
+                    int suffix = HudLayout.suffixLeft(origin, units);
+                    int digitsEnd = layout.px(origin) + Math.round(Math.min(41, units) * layout.scale);
+                    if (units == 0) check(suffix == origin);
+                    else check(layout.px(suffix) > digitsEnd);
+                    check(layout.px(end) - layout.px(suffix) >= layout.px(19));
+                    check(layout.textScale(suffix, end - suffix, 32) * 32 <= layout.px(end) - layout.px(suffix));
+                }
+                check(layout.textScale(origin, 63, 100) * 100 <= layout.px(end) - layout.px(origin) + 0.001F);
+                check(layout.px(42) < layout.px(45) && layout.px(54) < layout.px(56));
+            }
             check(layout.width == scale * 2 && layout.height == Math.round(1.32F * scale));
             check(layout.x + layout.width == 427 && layout.y + layout.height == 241);
             check(layout.contains(layout.x, layout.y) && layout.contains(426.9, 240.9));
