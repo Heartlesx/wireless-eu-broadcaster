@@ -2,6 +2,8 @@ package com.wirelesseu.client;
 
 /** GUI-space bounds shared by rendering, dragging and mouse hit tests. */
 final class HudLayout {
+    static final int LEFT = 8;
+    static final int MAX_DIGITS = 41;
     final float scale;
     final int x, y, width, height;
 
@@ -19,13 +21,12 @@ final class HudLayout {
         return Math.round(units * scale);
     }
 
-    int signalWidth() {
-        return Math.max(1, px(2));
+    static int suffixLeft(int origin, int units) {
+        return units == 0 ? origin : origin + Math.min(MAX_DIGITS, units) + 2;
     }
 
-    int signalLeft(int index) {
-        // Round the bar and gap separately so adjoining edges never collapse at 75%.
-        return px(8) + index * (signalWidth() + Math.max(1, px(1)));
+    float textScale(int left, int limit, int width) {
+        return Math.min(scale, (float) (px(left + limit) - px(left)) / Math.max(1, width));
     }
 
     boolean contains(double mouseX, double mouseY) {

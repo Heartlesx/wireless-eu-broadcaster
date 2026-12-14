@@ -91,7 +91,7 @@
   "gui.wireless_eu.hud_window": "过去 %s 分钟",
   "gui.wireless_eu.hud_in": "输入",
   "gui.wireless_eu.hud_out": "输出",
-  "gui.wireless_eu.hud_avg": "均",
+  "gui.wireless_eu.hud_avg": "均值",
   "gui.wireless_eu.hud_net": "净功率",
   "gui.wireless_eu.hud_total": "总计",
   "gui.wireless_eu.hud_offline": "目标离线 / 区块未加载",

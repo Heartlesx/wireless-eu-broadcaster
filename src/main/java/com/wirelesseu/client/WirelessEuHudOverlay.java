@@ -29,15 +29,16 @@ import java.math.BigDecimal;
  */
 @Mod.EventBusSubscriber(modid = WirelessEuMod.MOD_ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
 public final class WirelessEuHudOverlay implements IGuiOverlay {
-    private static final ResourceLocation BACKGROUND = ResourceLocation.fromNamespaceAndPath("wireless_eu", "textures/gui/hud_background.png");
+    private static final ResourceLocation PANEL = ResourceLocation.fromNamespaceAndPath("wireless_eu", "textures/gui/broadcaster_panel.png");
     static final ResourceLocation DIGITS = ResourceLocation.fromNamespaceAndPath("wireless_eu", "textures/gui/hud_digits.png");
     private static final int[] GRID_ROWS = {20, 56, 79, 94, 110};
-    private static final int COLOR_SEPARATOR = 0x28C0DCDC;
-    private static final int COLOR_TITLE = 0xFFE3EBE7;
-    private static final int COLOR_DIM = 0xFFC1D0D1;
-    private static final int COLOR_VALUE = 0xFFEFF8FF;
-    private static final int COLOR_INPUT = 0xFF64EFDC;
-    private static final int COLOR_OUTPUT = 0xFFFFB969;
+    private static final int COLOR_SEPARATOR = 0x66494B4C;
+    private static final int COLOR_GRID = 0x48494B4C;
+    private static final int COLOR_TITLE = BroadcasterGuiRenderer.WHITE;
+    private static final int COLOR_DIM = BroadcasterGuiRenderer.DIM;
+    private static final int COLOR_VALUE = BroadcasterGuiRenderer.GREY;
+    private static final int COLOR_INPUT = BroadcasterGuiRenderer.IN;
+    private static final int COLOR_OUTPUT = BroadcasterGuiRenderer.OUT;
 
     private static int panelX = -1;
     private static int panelY = -1;
@@ -127,22 +128,18 @@ public final class WirelessEuHudOverlay implements IGuiOverlay {
     private static void drawPanel(GuiGraphics graphics, HudLayout h) {
         int x = h.x;
         int y = h.y;
-        texture(graphics, BACKGROUND, x, y, h.width, h.height, 0, 200, 132, 200, 0xFFFFFFFF,
+        texture(graphics, PANEL, x, y, h.width, h.height, 0, 720, 534, 720, 0xFFFFFFFF,
                 WirelessEuClientConfig.backgroundOpacity() / 100F);
         int minutes = WirelessEuClientConfig.windowMinutes();
-        for (int i = 0; i < 3; i++) {
-            int barX = x + h.signalLeft(i);
-            graphics.fill(barX, y + h.px(12 - i * 2), barX + h.signalWidth(), y + h.px(15), COLOR_INPUT);
-        }
-        label(graphics, h, tr("title"), 20, 7, 88, COLOR_TITLE, false);
+        label(graphics, h, tr("title"), HudLayout.LEFT, 7, 100, COLOR_TITLE, false);
         label(graphics, h, tr("window", minutes), 110, 7, 82, COLOR_DIM, true);
-        int left = x + h.px(8);
+        int left = x + h.px(HudLayout.LEFT);
         int right = x + h.px(192);
         int top = y + h.px(65);
         int bottom = y + h.px(109);
         for (int row : GRID_ROWS) {
             int gridY = y + h.px(row);
-            graphics.fill(left, gridY, right, gridY + 1, COLOR_SEPARATOR);
+            graphics.fill(left, gridY, right, gridY + 1, row <= 56 ? COLOR_SEPARATOR : COLOR_GRID);
         }
         graphics.fill(x + h.px(100), y + h.px(26), x + h.px(100) + 1, y + h.px(52), COLOR_SEPARATOR);
 
@@ -152,7 +149,7 @@ public final class WirelessEuHudOverlay implements IGuiOverlay {
         boolean hasData = online && visible > 0;
         double input = hasData ? HudState.input(total - 1) : 0;
         double output = hasData ? HudState.output(total - 1) : 0;
-        reading(graphics, h, 8, tr("in"), COLOR_INPUT, hasData, input, average(true, total, visible));
+        reading(graphics, h, HudLayout.LEFT, tr("in"), COLOR_INPUT, hasData, input, average(true, total, visible));
         reading(graphics, h, 108, tr("out"), COLOR_OUTPUT, hasData, output, average(false, total, visible));
         if (!online) {
             label(graphics, h, tr("offline"), 8, 82, 184, COLOR_DIM, false);
@@ -163,7 +160,7 @@ public final class WirelessEuHudOverlay implements IGuiOverlay {
         double net = HudLayout.net(hasData, input, output);
         String sign = net > 0 ? "+" : net < 0 ? "-" : "";
         String rate = hasData ? sign + formatRate(Math.abs(net)) : "--";
-        label(graphics, h, tr("net") + " " + rate, 8, 117, 86,
+        label(graphics, h, tr("net") + " " + rate, HudLayout.LEFT, 117, 86,
                 net > 0 ? COLOR_INPUT : net < 0 ? COLOR_OUTPUT : COLOR_DIM, false);
         String stored = online ? WirelessEuBroadcasterMachine.formatCompactEu(HudState.storedEu()) + " / "
                 + WirelessEuBroadcasterMachine.formatCompactEu(HudState.capacityEu()) : "-- / --";
@@ -188,9 +185,9 @@ public final class WirelessEuHudOverlay implements IGuiOverlay {
         }
         int origin = start + 21;
         int x = h.x + h.px(origin);
-        int suffix = origin;
+        int suffix = HudLayout.suffixLeft(origin, units);
         if (count > 0) {
-            float factor = Math.min(1F, 41F / units);
+            float factor = Math.min(1F, (float) HudLayout.MAX_DIGITS / units);
             int height = Math.max(1, Math.round(h.px(14) * factor));
             int offset = 0;
             for (int i = 0; i < count; i++) {
@@ -203,16 +200,15 @@ public final class WirelessEuHudOverlay implements IGuiOverlay {
                         index * 128, index == 10 ? 56 : 128, 192, 1408, color, 1F);
                 offset = next;
             }
-            suffix += Math.round(units * factor) + 1;
         }
         label(graphics, h, value.substring(count), suffix, 33, start + 84 - suffix, color, false);
-        label(graphics, h, tr("avg") + " " + (hasData ? formatRate(mean) : "--"), origin, 45, 63, COLOR_DIM, false);
+        label(graphics, h, tr("avg") + " " + (hasData ? formatRate(mean) : "--"), origin, 45, 63, COLOR_VALUE, false);
     }
 
     private static void label(GuiGraphics graphics, HudLayout h, String value, int left, int top, int limit,
                               int color, boolean alignRight) {
         int width = Minecraft.getInstance().font.width(value);
-        float scale = Math.min(h.scale, (float) h.px(limit) / Math.max(1, width));
+        float scale = h.textScale(left, limit, width);
         int x = h.x + (alignRight ? h.px(left + limit) - Math.round(width * scale) : h.px(left));
         int y = h.y + h.px(top);
         graphics.pose().pushPose();
