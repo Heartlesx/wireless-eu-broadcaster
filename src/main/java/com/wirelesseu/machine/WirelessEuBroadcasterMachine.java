@@ -4,7 +4,9 @@ import com.gregtechceu.gtceu.api.GTValues;
 import com.gregtechceu.gtceu.api.capability.GTCapabilityHelper;
 import com.gregtechceu.gtceu.api.capability.IEnergyContainer;
 import com.gregtechceu.gtceu.api.capability.ILaserContainer;
+import com.gregtechceu.gtceu.api.item.MetaMachineItem;
 import com.gregtechceu.gtceu.api.machine.IMachineBlockEntity;
+import com.gregtechceu.gtceu.api.machine.MachineDefinition;
 import com.gregtechceu.gtceu.api.machine.MetaMachine;
 import com.gregtechceu.gtceu.api.machine.TickableSubscription;
 import com.gregtechceu.gtceu.api.machine.TieredEnergyMachine;
@@ -54,6 +56,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraftforge.network.NetworkHooks;
@@ -79,6 +82,7 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
         implements IUIMachine, IInteractedMachine, IMachineLife, IDropSaveMachine {
     public static final int RANGE = 384;
     public static final int UPGRADE_CIRCUIT_COUNT = 32;
+    private static final int NO_PENDING_UPGRADE = -1;
     private static final BigInteger INFINITE_SECONDS = BigInteger.valueOf(-2L);
     private static final BigInteger NO_INPUT_SECONDS = BigInteger.valueOf(-1L);
     // Dc = decillion (10^33), Ud = undecillion (10^36).
@@ -88,6 +92,9 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
     private final Map<Long, WirelessTarget> connections = new LinkedHashMap<>();
     private final Map<RemoteTargetKey, WirelessRemoteTarget> remoteConnections = new LinkedHashMap<>();
     private final List<ItemStack> upgradeCircuits = new ArrayList<>();
+    private int pendingUpgradeTier = NO_PENDING_UPGRADE;
+    private final List<ItemStack> pendingUpgradeCircuits = new ArrayList<>();
+    private boolean suppressRemovalDrops;
     private List<WirelessTarget> scanResults = List.of();
     private int roundRobinIndex;
     private BigInteger pendingAmplifiedInput = BigInteger.ZERO;
@@ -150,7 +157,11 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
             if (player.level().isClientSide) {
                 return InteractionResult.SUCCESS;
             }
-            if (isCrossDimensionUnlocked()) {
+            if (pendingUpgradeTier >= 0) {
+                player.sendSystemMessage(Component.translatable("chat.wireless_eu.upgrade_in_place_pending_status",
+                        tierName(pendingUpgradeTier), UPGRADE_CIRCUIT_COUNT - pendingUpgradeCircuitCount(),
+                        tierName(pendingUpgradeTier)));
+            } else if (isCrossDimensionUnlocked()) {
                 player.sendSystemMessage(Component.translatable("chat.wireless_eu.upgrade_already"));
             } else if (isOwner(player)) {
                 player.sendSystemMessage(Component.translatable("chat.wireless_eu.upgrade_remaining",
@@ -181,17 +192,196 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
         return handleUpgradeInteraction(player, hand);
     }
 
-    private InteractionResult handleUpgradeInteraction(Player player, InteractionHand hand) {
-        if (!player.isShiftKeyDown() || !isUpgradeCircuit(player.getItemInHand(hand))) {
+    public boolean isUpgradeInteractionItem(ItemStack stack) {
+        return broadcasterItemTier(stack) > getTier()
+                || isUpgradeCircuit(stack)
+                || (pendingUpgradeTier >= 0 && isCircuitForTier(stack, pendingUpgradeTier));
+    }
+
+    public InteractionResult handleUpgradeInteraction(Player player, InteractionHand hand) {
+        if (!player.isShiftKeyDown()) {
+            return InteractionResult.PASS;
+        }
+        ItemStack held = player.getItemInHand(hand);
+        int broadcasterTier = broadcasterItemTier(held);
+        boolean higherBroadcaster = broadcasterTier > getTier();
+        if (!isUpgradeInteractionItem(held)) {
             return InteractionResult.PASS;
         }
         if (player.level().isClientSide) {
             return InteractionResult.SUCCESS;
         }
-        if (player instanceof ServerPlayer serverPlayer) {
+        if (!(player instanceof ServerPlayer serverPlayer)) {
+            return InteractionResult.PASS;
+        }
+        if (higherBroadcaster) {
+            attemptInPlaceUpgrade(serverPlayer, hand, broadcasterTier);
+        } else if (pendingUpgradeTier >= 0) {
+            insertPendingUpgradeCircuits(serverPlayer, hand);
+        } else {
             insertUpgradeCircuits(serverPlayer, hand);
         }
         return InteractionResult.CONSUME;
+    }
+
+    private static int broadcasterItemTier(ItemStack stack) {
+        if (!(stack.getItem() instanceof MetaMachineItem machineItem)) {
+            return -1;
+        }
+        MachineDefinition definition = machineItem.getDefinition();
+        int tier = definition.getTier();
+        return tier >= 0 && tier < WirelessEuMachines.BROADCASTERS.length
+                && WirelessEuMachines.BROADCASTERS[tier] == definition ? tier : -1;
+    }
+
+    private void attemptInPlaceUpgrade(ServerPlayer player, InteractionHand hand, int targetTier) {
+        if (!isOwner(player)) {
+            player.sendSystemMessage(Component.translatable("chat.wireless_eu.upgrade_owner"));
+            return;
+        }
+        if (pendingUpgradeTier >= 0) {
+            player.sendSystemMessage(Component.translatable("chat.wireless_eu.upgrade_in_place_pending_exists",
+                    tierName(pendingUpgradeTier)));
+            return;
+        }
+        if (targetTier != getTier() + 1) {
+            player.sendSystemMessage(Component.translatable("chat.wireless_eu.upgrade_in_place_next_tier_only",
+                    tierName(getTier() + 1)));
+            return;
+        }
+        ItemStack held = player.getItemInHand(hand);
+        if (crossDimensionUnlocked) {
+            held.shrink(1);
+            pendingUpgradeTier = targetTier;
+            markDirty();
+            player.sendSystemMessage(Component.translatable("chat.wireless_eu.upgrade_in_place_pending_start",
+                    tierName(targetTier), UPGRADE_CIRCUIT_COUNT, tierName(targetTier)));
+            return;
+        }
+        held.shrink(1);
+        finishInPlaceUpgrade(player, targetTier, false);
+    }
+
+    private void insertPendingUpgradeCircuits(ServerPlayer player, InteractionHand hand) {
+        if (!isOwner(player)) {
+            player.sendSystemMessage(Component.translatable("chat.wireless_eu.upgrade_owner"));
+            return;
+        }
+        int targetTier = pendingUpgradeTier;
+        ItemStack held = player.getItemInHand(hand);
+        if (!isCircuitForTier(held, targetTier)) {
+            player.sendSystemMessage(Component.translatable("chat.wireless_eu.upgrade_in_place_pending_circuit",
+                    tierName(targetTier)));
+            return;
+        }
+        int remaining = UPGRADE_CIRCUIT_COUNT - pendingUpgradeCircuitCount();
+        if (remaining <= 0) {
+            return;
+        }
+        int inserted = Math.min(held.getCount(), remaining);
+        ItemStack saved = held.copy();
+        saved.setCount(inserted);
+        addCircuitStack(pendingUpgradeCircuits, saved);
+        held.shrink(inserted);
+        if (pendingUpgradeCircuitCount() >= UPGRADE_CIRCUIT_COUNT) {
+            finishInPlaceUpgrade(player, targetTier, true);
+            return;
+        }
+        markDirty();
+        player.sendSystemMessage(Component.translatable("chat.wireless_eu.upgrade_in_place_inserted",
+                inserted, tierName(targetTier), UPGRADE_CIRCUIT_COUNT - pendingUpgradeCircuitCount()));
+    }
+
+    private void finishInPlaceUpgrade(ServerPlayer player, int targetTier, boolean keepUnlocked) {
+        if (!(getLevel() instanceof ServerLevel serverLevel)) {
+            return;
+        }
+        MachineDefinition definition = targetTier >= 0 && targetTier < WirelessEuMachines.BROADCASTERS.length
+                ? WirelessEuMachines.BROADCASTERS[targetTier] : null;
+        if (definition == null) {
+            return;
+        }
+        BlockPos pos = getPos();
+        BlockState upgradedState = copyBlockProperties(getBlockState(), definition.defaultBlockState());
+        BigInteger stored = getStoredEu();
+        UUID owner = getOwnerUUID();
+        Map<Long, WirelessTarget> previousConnections = new LinkedHashMap<>(connections);
+        Map<RemoteTargetKey, WirelessRemoteTarget> previousRemoteConnections = new LinkedHashMap<>(remoteConnections);
+        List<ItemStack> replacedCircuits = copyCircuits();
+        List<ItemStack> newCircuits = new ArrayList<>();
+        if (keepUnlocked) {
+            for (ItemStack stack : pendingUpgradeCircuits) {
+                newCircuits.add(stack.copy());
+            }
+        }
+        int previousRoundRobin = roundRobinIndex;
+
+        // The old block's onRemove runs inside setBlockAndUpdate; the flag stops it from dropping the circuits we
+        // are about to move into the upgraded machine by hand.
+        suppressRemovalDrops = true;
+        if (!serverLevel.setBlockAndUpdate(pos, upgradedState)) {
+            suppressRemovalDrops = false;
+            return;
+        }
+        MetaMachine replaced = MetaMachine.getMachine(serverLevel, pos);
+        if (!(replaced instanceof WirelessEuBroadcasterMachine upgraded)) {
+            return;
+        }
+        upgraded.connections.putAll(previousConnections);
+        upgraded.remoteConnections.putAll(previousRemoteConnections);
+        upgraded.upgradeCircuits.clear();
+        upgraded.upgradeCircuits.addAll(newCircuits);
+        upgraded.crossDimensionUnlocked = keepUnlocked;
+        upgraded.pendingUpgradeTier = NO_PENDING_UPGRADE;
+        upgraded.pendingUpgradeCircuits.clear();
+        upgraded.roundRobinIndex = previousRoundRobin;
+        if (stored.signum() > 0) {
+            upgraded.energy().changeEnergy(stored);
+        }
+        upgraded.setOwnerUUID(owner);
+        upgraded.markDirty();
+        upgraded.notifyBlockUpdate();
+
+        giveBackCircuits(player, replacedCircuits);
+        closeStaleMenus(serverLevel);
+        HudSessions.restore(upgraded);
+        player.sendSystemMessage(Component.translatable(keepUnlocked
+                ? "chat.wireless_eu.upgrade_in_place_complete"
+                : "chat.wireless_eu.upgrade_in_place_done", tierName(targetTier)));
+    }
+
+    private static BlockState copyBlockProperties(BlockState source, BlockState target) {
+        BlockState result = target;
+        for (Property<?> property : source.getProperties()) {
+            if (result.hasProperty(property)) {
+                result = copyProperty(result, source, property);
+            }
+        }
+        return result;
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static BlockState copyProperty(BlockState target, BlockState source, Property property) {
+        return target.setValue(property, source.getValue(property));
+    }
+
+    private static void giveBackCircuits(ServerPlayer player, List<ItemStack> stacks) {
+        for (ItemStack stack : stacks) {
+            if (stack.isEmpty()) {
+                continue;
+            }
+            if (!player.getInventory().add(stack)) {
+                player.drop(stack, false);
+            }
+        }
+    }
+
+    private void closeStaleMenus(ServerLevel level) {
+        for (ServerPlayer player : level.getServer().getPlayerList().getPlayers()) {
+            if (player.containerMenu instanceof WirelessBroadcasterMenu menu && menu.getMachine() == this) {
+                player.closeContainer();
+            }
+        }
     }
 
     @Override
@@ -214,12 +404,32 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
 
     @Override
     public void onMachineRemoved() {
-        if (getLevel() == null || getLevel().isClientSide || upgradeCircuits.isEmpty()) {
+        if (getLevel() == null || getLevel().isClientSide) {
+            return;
+        }
+        if (suppressRemovalDrops) {
+            suppressRemovalDrops = false;
             return;
         }
         List<ItemStack> drops = new ArrayList<>();
         addUpgradeCircuitDrops(drops);
+        for (ItemStack stack : pendingUpgradeCircuits) {
+            if (!stack.isEmpty()) {
+                drops.add(stack.copy());
+            }
+        }
+        if (pendingUpgradeTier >= 0 && pendingUpgradeTier < WirelessEuMachines.BROADCASTERS.length) {
+            MachineDefinition pending = WirelessEuMachines.BROADCASTERS[pendingUpgradeTier];
+            if (pending != null) {
+                drops.add(pending.asStack());
+            }
+        }
+        if (drops.isEmpty()) {
+            return;
+        }
         upgradeCircuits.clear();
+        pendingUpgradeCircuits.clear();
+        pendingUpgradeTier = NO_PENDING_UPGRADE;
         for (ItemStack stack : drops) {
             Containers.dropItemStack(getLevel(), getPos().getX() + 0.5D, getPos().getY() + 0.5D,
                     getPos().getZ() + 0.5D, stack);
@@ -251,6 +461,8 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
             tag.remove("CrossDimensionUnlocked");
             tag.remove("UpgradeCircuits");
             tag.remove("WirelessRemoteConnections");
+            tag.remove("PendingUpgradeTier");
+            tag.remove("PendingUpgradeCircuits");
             return;
         }
 
@@ -260,6 +472,12 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
             circuitTags.add(stack.save(new CompoundTag()));
         }
         tag.put("UpgradeCircuits", circuitTags);
+        tag.putInt("PendingUpgradeTier", pendingUpgradeTier);
+        ListTag pendingCircuitTags = new ListTag();
+        for (ItemStack stack : pendingUpgradeCircuits) {
+            pendingCircuitTags.add(stack.save(new CompoundTag()));
+        }
+        tag.put("PendingUpgradeCircuits", pendingCircuitTags);
 
         ListTag remoteTags = new ListTag();
         for (WirelessRemoteTarget target : remoteConnections.values()) {
@@ -288,6 +506,20 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
             }
         }
         crossDimensionUnlocked = crossDimensionUnlocked || installedCircuitCount() >= UPGRADE_CIRCUIT_COUNT;
+        pendingUpgradeCircuits.clear();
+        int loadedPendingTier = tag.getInt("PendingUpgradeTier");
+        if (loadedPendingTier == getTier() + 1 && loadedPendingTier < GTValues.TIER_COUNT) {
+            pendingUpgradeTier = loadedPendingTier;
+            ListTag pendingCircuitTags = tag.getList("PendingUpgradeCircuits", Tag.TAG_COMPOUND);
+            for (Tag entry : pendingCircuitTags) {
+                ItemStack stack = ItemStack.of((CompoundTag) entry);
+                if (!stack.isEmpty() && isCircuitForTier(stack, loadedPendingTier)) {
+                    pendingUpgradeCircuits.add(stack);
+                }
+            }
+        } else {
+            pendingUpgradeTier = NO_PENDING_UPGRADE;
+        }
         remoteConnections.clear();
         ListTag remoteTags = tag.getList("WirelessRemoteConnections", Tag.TAG_COMPOUND);
         for (Tag entry : remoteTags) {
@@ -344,10 +576,14 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
     }
 
     public boolean isUpgradeCircuit(ItemStack stack) {
-        if (stack.isEmpty()) {
+        return isCircuitForTier(stack, getTier());
+    }
+
+    private static boolean isCircuitForTier(ItemStack stack, int tier) {
+        if (stack.isEmpty() || tier < 0 || tier >= GTValues.VN.length) {
             return false;
         }
-        TagKey<Item> requiredTag = circuitTag();
+        TagKey<Item> requiredTag = circuitTag(tier);
         if (stack.is(requiredTag) || ForgeRegistries.ITEMS.tags().getTag(requiredTag).contains(stack.getItem())) {
             return true;
         }
@@ -356,8 +592,8 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
         return stack.getTags().anyMatch(tag -> requiredLocation.equals(tag.location()));
     }
 
-    private TagKey<Item> circuitTag() {
-        String tierId = tierName(getTier()).toLowerCase(Locale.ROOT);
+    private static TagKey<Item> circuitTag(int tier) {
+        String tierId = tierName(tier).toLowerCase(Locale.ROOT);
         return TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("gtceu", "circuits/" + tierId));
     }
 
@@ -502,6 +738,11 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
 
     private void migrateToHigherBroadcaster(ServerPlayer player,
                                              Collection<WirelessEuNetwork.TargetReference> selectedTargets) {
+        if (pendingUpgradeTier >= 0) {
+            WirelessEuNetwork.feedback(player, true, "chat.wireless_eu.upgrade_in_place_pending_migration");
+            player.sendSystemMessage(Component.translatable("chat.wireless_eu.upgrade_in_place_pending_migration"));
+            return;
+        }
         WirelessEuNetwork.TargetReference selected = selectedTargets.isEmpty() ? null
                 : selectedTargets.iterator().next();
         WirelessEuBroadcasterMachine destination = selected == null || getLevel() == null
@@ -1165,17 +1406,29 @@ public final class WirelessEuBroadcasterMachine extends TieredEnergyMachine
     }
 
     private int installedCircuitCount() {
-        return upgradeCircuits.stream().mapToInt(ItemStack::getCount).sum();
+        return circuitCount(upgradeCircuits);
+    }
+
+    private int pendingUpgradeCircuitCount() {
+        return circuitCount(pendingUpgradeCircuits);
+    }
+
+    private static int circuitCount(List<ItemStack> circuits) {
+        return circuits.stream().mapToInt(ItemStack::getCount).sum();
     }
 
     private void addInstalledCircuitStack(ItemStack inserted) {
-        for (ItemStack installed : upgradeCircuits) {
+        addCircuitStack(upgradeCircuits, inserted);
+    }
+
+    private static void addCircuitStack(List<ItemStack> circuits, ItemStack inserted) {
+        for (ItemStack installed : circuits) {
             if (ItemStack.isSameItemSameTags(installed, inserted)) {
                 installed.grow(inserted.getCount());
                 return;
             }
         }
-        upgradeCircuits.add(inserted);
+        circuits.add(inserted);
     }
 
     public static String formatAmperageLoad(BigInteger euPerTick, long sourceVoltage) {

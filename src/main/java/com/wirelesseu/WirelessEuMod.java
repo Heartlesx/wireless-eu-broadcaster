@@ -11,6 +11,7 @@ import com.wirelesseu.machine.WirelessEuMachines;
 import com.wirelesseu.menu.WirelessMenuRegistry;
 import com.wirelesseu.network.WirelessEuNetwork;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.item.BlockItem;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
@@ -52,10 +53,22 @@ public final class WirelessEuMod {
     }
 
     private static void handleUpgradeInteraction(PlayerInteractEvent.RightClickBlock event) {
-        if (event.getLevel().isClientSide() || !event.getEntity().isShiftKeyDown()
+        // Sneak-right-click with an item that does not bypass sneak use never reaches the block's own use() (the
+        // vanilla interaction skips it and places block items instead), so the upgrade interactions are handled here.
+        if (!event.getEntity().isShiftKeyDown()
                 || !(MetaMachine.getMachine(event.getLevel(), event.getPos())
                 instanceof WirelessEuBroadcasterMachine broadcaster)
-                || !broadcaster.isUpgradeCircuit(event.getItemStack())) {
+                || !broadcaster.isUpgradeInteractionItem(event.getItemStack())) {
+            return;
+        }
+        if (event.getLevel().isClientSide()) {
+            // The client predicts the placement locally (ghost block + place sound) because the sneak-right-click
+            // falls through to the block item. Cancel that prediction only: the vanilla ServerboundUseItemOnPacket
+            // is still sent, so the server still runs the upgrade below.
+            if (event.getItemStack().getItem() instanceof BlockItem) {
+                event.setCanceled(true);
+                event.setCancellationResult(InteractionResult.CONSUME);
+            }
             return;
         }
         if (broadcaster.getOwnerUUID() == null) {
@@ -63,7 +76,7 @@ public final class WirelessEuMod {
             broadcaster.markDirty();
         }
         if (event.getEntity() instanceof net.minecraft.server.level.ServerPlayer serverPlayer) {
-            broadcaster.insertUpgradeCircuits(serverPlayer, event.getHand());
+            broadcaster.handleUpgradeInteraction(serverPlayer, event.getHand());
         }
         event.setCanceled(true);
         event.setCancellationResult(InteractionResult.CONSUME);
